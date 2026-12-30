@@ -1,0 +1,15 @@
+apiVersion: imprint.dev/v1alpha1
+kind: MachineImage
+metadata:
+  labels:
+    app.kubernetes.io/name: imprint
+    app.kubernetes.io/managed-by: kustomize
+  name: machineimage-sample
+spec:
+  kubernetesVersion: v1.36.8
+  baseOS: centos-stream-10
+  architecture: amd64
+  format: containerDisk
+  repository: registry.example.com/images/node
+  credentialsSecretRef:
+    name: registry-credentials

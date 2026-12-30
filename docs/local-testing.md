@@ -1,0 +1,61 @@
+# Local testing
+
+The e2e test creates a Cluster with one control plane and one worker, checks that no Kubernetes image is
+downloaded at boot, and upgrades it. It needs Linux with KVM, kind, kubectl and clusterctl, about 20 GB of
+memory and 30 GB of disk, and takes about 30 minutes.
+
+```bash
+make docker-build IMG=imprint:e2e
+```
+
+```bash
+make docker-build-builder BUILDER_IMG=imprint-builder:e2e
+```
+
+```bash
+IMG=imprint:e2e BUILDER_IMG=imprint-builder:e2e hack/e2e-up.sh
+```
+
+```bash
+make test-e2e
+```
+
+```bash
+hack/e2e-down.sh
+```
+
+In CI, the [E2E workflow](../.github/workflows/e2e.yml) does the same on amd64 for every push to `main`, once a
+week and when started by hand.
+
+| Variable | |
+|---|---|
+| `CONTAINER_TOOL`, `KIND_EXPERIMENTAL_PROVIDER` | Set both to `podman` to use it instead of Docker. |
+| `E2E_VERSION`, `E2E_UPGRADE_VERSION` | Kubernetes versions. |
+| `E2E_KEEP=1` | Keeps the Cluster after the test. |
+| `E2E_CONFIG=config-apple-silicon` | Workarounds for Apple silicon, see below. |
+
+With Go 1.27 installed, run the linter as `GOTOOLCHAIN=go1.26.5 make lint`.
+
+## Clusters on KubeVirt in kind
+
+- **CAPK never sees the VMs as bootstrapped.** The network plugin of kind does not answer ARP between a
+  bridged VM and pods on the same node. `hack/e2e-up.sh` sets `net.ipv4.conf.all.proxy_arp=1` in the kind
+  node. Set it again if the node restarts.
+- **Do not use `masquerade`.** Every VM gets the same internal IP, which breaks the network plugin of the
+  workload cluster.
+
+## Apple silicon
+
+Verified on an M3 Pro (macOS 15) with arm64 images, in a Lima VM with Fedora 44 and kernel 7.3.11
+(`--vm-type=vz --nested-virt`), using podman.
+
+- **Guests hang early in boot.** Nested KVM loses MSIs delivered through the GIC ITS (seen on kernels 6.19
+  and 7.3). [its-off-hook.sh](../test/e2e/config-apple-silicon/its-off-hook.sh) turns the ITS off. It needs
+  `disableHotplug` and `placePCIDevicesOnRootComplex`, because PCIe root ports require MSI-X, and the
+  `Sidecar` feature gate of KubeVirt.
+- **etcd loses its leader when a second control plane joins.** `fdatasync` takes over 300 ms at times inside
+  the guests, and etcd expects heartbeats every 100 ms. The configuration for Apple silicon relaxes its
+  timeouts and skips fsync, which is only acceptable in a test.
+- **Guests become very slow and `kubeadm init` times out.** It happened after several builds: hashing 200 MB
+  took 11 seconds in a guest and under 0.3 in the VM hosting it. Restarting the Lima VM fixed it. Fragmented
+  memory is the likely cause, but this was not confirmed.

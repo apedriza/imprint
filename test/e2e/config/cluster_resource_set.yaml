@@ -1,0 +1,12 @@
+# Installs the network plugin. hack/e2e-up.sh creates the ConfigMap.
+apiVersion: addons.cluster.x-k8s.io/v1beta2
+kind: ClusterResourceSet
+metadata:
+  name: flannel
+spec:
+  clusterSelector:
+    matchLabels:
+      cni: flannel
+  resources:
+  - kind: ConfigMap
+    name: flannel

@@ -1,0 +1,17 @@
+[Unit]
+Description=Import the baked Kubernetes images into containerd
+Requires=containerd.service
+After=containerd.service
+# cloud-final runs kubeadm.
+Before=cloud-final.service kubelet.service
+ConditionPathExists=!/var/lib/imprint/images-imported
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StateDirectory=imprint
+ExecStart=/usr/bin/ctr --namespace k8s.io images import /usr/share/imprint/images.tar
+ExecStart=/usr/bin/touch /var/lib/imprint/images-imported
+
+[Install]
+WantedBy=multi-user.target

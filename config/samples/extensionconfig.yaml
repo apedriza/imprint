@@ -1,0 +1,20 @@
+# Registers Imprint in Cluster API. Its name must start with "imprint".
+apiVersion: runtime.cluster.x-k8s.io/v1beta2
+kind: ExtensionConfig
+metadata:
+  name: imprint
+  annotations:
+    runtime.cluster.x-k8s.io/inject-ca-from-secret: imprint-system/imprint-extension-cert
+spec:
+  clientConfig:
+    service:
+      name: imprint-extension
+      namespace: imprint-system
+      port: 443
+  # Overridable in the settings of the ClusterClass patch.
+  settings:
+    repository: registry.example.com/images/node
+    architecture: amd64
+    # A Secret of type kubernetes.io/dockerconfigjson in the namespace of each Cluster. Remove it if the
+    # registry does not need credentials.
+    credentialsSecret: registry-credentials

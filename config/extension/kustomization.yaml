@@ -1,0 +1,7 @@
+resources:
+- certificate.yaml
+- network_policy.yaml
+- service.yaml
+
+configurations:
+- kustomizeconfig.yaml

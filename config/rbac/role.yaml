@@ -1,0 +1,43 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: manager-role
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+- apiGroups:
+  - cluster.x-k8s.io
+  resources:
+  - clusterclasses
+  verbs:
+  - get
+- apiGroups:
+  - imprint.dev
+  resources:
+  - machineimages
+  verbs:
+  - create
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - imprint.dev
+  resources:
+  - machineimages/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - imprint.dev
+  resources:
+  - machineimages/status
+  verbs:
+  - get
+  - patch
+  - update

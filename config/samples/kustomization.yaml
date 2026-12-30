@@ -1,0 +1,7 @@
+## Append samples of your project ##
+resources:
+- v1alpha1_machineimage.yaml
+- extensionconfig.yaml
+- clusterclass
+- cluster.yaml
+# +kubebuilder:scaffold:manifestskustomizesamples

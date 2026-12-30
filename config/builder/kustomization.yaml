@@ -1,0 +1,10 @@
+# Copyright The Imprint Authors.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Namespace of the build Jobs. Kept apart from config/default, whose namespace and namePrefix would
+# otherwise rewrite it.
+resources:
+- namespace.yaml
+- service_account.yaml
+- role.yaml
+- role_binding.yaml

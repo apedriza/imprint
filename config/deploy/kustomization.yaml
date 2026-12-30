@@ -1,0 +1,7 @@
+# Copyright The Imprint Authors.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Everything needed to run Imprint.
+resources:
+- ../default
+- ../builder

@@ -1,0 +1,53 @@
+#!/bin/bash
+# Copyright The Imprint Authors.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Builds one node image and pushes it as a containerDisk. Runs in a privileged build Job.
+#
+# Inputs (environment):
+#   IMAGE               repository:tag to push
+#   KUBERNETES_VERSION  for example v1.36.8
+#   BASE_IMAGE          bootc base image, by digest
+#   RECIPE_HASH         recipe the controller computed the tag from
+#   REGISTRY_INSECURE   "true" to push over plain HTTP
+#   REGISTRY_AUTH_FILE  optional registry credentials; only used to push
+#
+# Never enable "set -x" here: the logs must not carry credentials.
+set -euo pipefail
+
+recipe=/usr/share/imprint/recipe
+work=/work
+auth_file="${REGISTRY_AUTH_FILE:-}"
+# Do not let podman pick up the credentials while it runs the recipe.
+unset REGISTRY_AUTH_FILE
+
+# The tag promises a specific recipe, so refuse to build it with another one.
+actual="$(cd "${recipe}" && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)"
+if [[ "${actual}" != "${RECIPE_HASH}" ]]; then
+  echo "builder image has recipe ${actual}, but the controller expects ${RECIPE_HASH}; deploy matching versions" >&2
+  exit 1
+fi
+
+echo "==> Building the bootc image for Kubernetes ${KUBERNETES_VERSION}"
+podman build --network host \
+  --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
+  --build-arg "KUBERNETES_VERSION=${KUBERNETES_VERSION#v}" \
+  --tag localhost/imprint-node "${recipe}/centos-bootc"
+
+echo "==> Converting it to qcow2"
+# image-builder only sets up SELinux and /dev for containers when it finds the marker file of podman or
+# Docker. Kubernetes does not create one, and without it labelling fails on nodes with SELinux.
+touch /run/.containerenv
+image-builder build --progress verbose --cache "${work}/store" --output-dir "${work}/output" \
+  --bootc-ref localhost/imprint-node qcow2
+mkdir "${work}/disk"
+find "${work}/output" -name '*.qcow2' -exec mv {} "${work}/disk/disk.qcow2" \;
+
+echo "==> Publishing ${IMAGE}"
+# KubeVirt reads the disk as UID 107 (qemu).
+printf 'FROM scratch\nADD --chown=107:107 --chmod=0440 disk.qcow2 /disk/\n' > "${work}/disk/Containerfile"
+podman build --tag "${IMAGE}" "${work}/disk"
+push=(podman push)
+if [[ "${REGISTRY_INSECURE:-}" == "true" ]]; then push+=(--tls-verify=false); fi
+if [[ -n "${auth_file}" ]]; then push+=(--authfile "${auth_file}"); fi
+"${push[@]}" "${IMAGE}"

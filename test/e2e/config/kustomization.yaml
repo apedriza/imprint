@@ -1,0 +1,3 @@
+resources:
+- ../../../config/samples/clusterclass
+- cluster_resource_set.yaml

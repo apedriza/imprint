@@ -1,0 +1,22 @@
+# Serves the Cluster API runtime extension with the certificate from config/extension.
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --extension-cert-dir=/run/imprint/extension
+- op: add
+  path: /spec/template/spec/containers/0/ports/-
+  value:
+    containerPort: 9443
+    name: extension
+    protocol: TCP
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts/-
+  value:
+    mountPath: /run/imprint/extension
+    name: extension-cert
+    readOnly: true
+- op: add
+  path: /spec/template/spec/volumes/-
+  value:
+    name: extension-cert
+    secret:
+      secretName: imprint-extension-cert

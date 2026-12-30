@@ -1,0 +1,24 @@
+# By default Cluster API does not authenticate itself to runtime extensions: whatever reaches this port can
+# start builds. Only clusters whose network plugin enforces NetworkPolicies are protected.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: extension
+  namespace: system
+spec:
+  podSelector:
+    matchLabels:
+      control-plane: controller-manager
+      app.kubernetes.io/name: imprint
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: capi-system
+    ports:
+    - port: extension
+  - ports:
+    - port: health
+    - port: 8443

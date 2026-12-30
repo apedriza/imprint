@@ -1,0 +1,15 @@
+# Copyright The Imprint Authors.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: imprint-manage-builds
+  namespace: imprint-builds
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: imprint-manage-builds
+subjects:
+- kind: ServiceAccount
+  name: imprint-controller-manager
+  namespace: imprint-system

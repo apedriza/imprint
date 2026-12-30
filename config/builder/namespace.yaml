@@ -1,0 +1,12 @@
+# Copyright The Imprint Authors.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Builds run privileged, so anyone who can create pods here is root on the nodes. Do not give users
+# access to this namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: imprint-builds
+  labels:
+    app.kubernetes.io/name: imprint
+    pod-security.kubernetes.io/enforce: privileged

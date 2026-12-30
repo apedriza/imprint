@@ -1,0 +1,22 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: extension
+  namespace: system
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: extension
+  namespace: system
+spec:
+  # The names after applying the prefix and namespace of config/default.
+  dnsNames:
+  - imprint-extension.imprint-system.svc
+  - imprint-extension.imprint-system.svc.cluster.local
+  issuerRef:
+    kind: Issuer
+    name: extension
+  secretName: imprint-extension-cert

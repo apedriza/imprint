@@ -1,0 +1,48 @@
+# Workarounds for nested virtualization on Apple silicon. See docs/local-testing.md.
+resources:
+- ../config
+
+configMapGenerator:
+- name: its-off
+  files:
+  - hook.sh=its-off-hook.sh
+
+generatorOptions:
+  disableNameSuffixHash: true
+
+patches:
+- target:
+    kind: KubevirtMachineTemplate
+  patch: |-
+    - op: add
+      path: /spec/template/spec/virtualMachineTemplate/spec/template/metadata
+      value:
+        annotations:
+          kubevirt.io/placePCIDevicesOnRootComplex: "true"
+          hooks.kubevirt.io/hookSidecars: '[{"args":["--version","v1alpha2"],"image":"quay.io/kubevirt/sidecar-shim:v1.9.1","configMap":{"name":"its-off","key":"hook.sh","hookPath":"/usr/bin/onDefineDomain"}}]'
+    - op: add
+      path: /spec/template/spec/virtualMachineTemplate/spec/template/spec/domain/devices/disableHotplug
+      value: true
+    - op: add
+      path: /spec/template/spec/virtualMachineTemplate/spec/template/spec/domain/devices/autoattachGraphicsDevice
+      value: false
+    - op: add
+      path: /spec/template/spec/virtualMachineTemplate/spec/template/spec/domain/devices/autoattachMemBalloon
+      value: false
+- target:
+    kind: KubeadmControlPlaneTemplate
+  patch: |-
+    # Disk writes and wakeups are too slow for the defaults of etcd, which loses its leader when a second
+    # member joins. Skipping fsync can lose data: never do it in a real cluster.
+    - op: add
+      path: /spec/template/spec/kubeadmConfigSpec/clusterConfiguration
+      value:
+        etcd:
+          local:
+            extraArgs:
+            - name: heartbeat-interval
+              value: "500"
+            - name: election-timeout
+              value: "5000"
+            - name: unsafe-no-fsync
+              value: "true"

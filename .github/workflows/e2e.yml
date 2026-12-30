@@ -1,0 +1,91 @@
+name: E2E
+
+# Creates and upgrades a real Cluster, which takes about 40 minutes, so it does not run for pull requests.
+# Start it by hand for the ones that need it.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    permissions:
+      contents: read
+    name: Create and upgrade a Cluster
+    # Needs KVM and 16 GB of memory, which GitHub only gives to public repositories. Private ones need a
+    # larger runner.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      IMG: imprint:e2e
+      BUILDER_IMG: imprint-builder:e2e
+      KIND_VERSION: v0.33.0
+      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      CLUSTERCTL_VERSION: v1.15.1
+      CLUSTERCTL_SHA256: 861c8f60bf400fe1a809ea055cbeff8684d842675df43146d540b15cf4c8591b
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check KVM and free disk space
+        run: |
+          test -c /dev/kvm || { echo "::error::This runner has no KVM"; exit 1; }
+          sudo chmod 0666 /dev/kvm
+          # Two node images and their builds need about 30 GB. Nothing here uses these.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
+          free -h
+
+      - name: Install kind and clusterctl
+        run: |
+          mkdir "$RUNNER_TEMP/bin"
+          cd "$RUNNER_TEMP/bin"
+          curl -fsSLo kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          curl -fsSLo clusterctl "https://github.com/kubernetes-sigs/cluster-api/releases/download/$CLUSTERCTL_VERSION/clusterctl-linux-amd64"
+          printf '%s\n' "$KIND_SHA256  kind" "$CLUSTERCTL_SHA256  clusterctl" | sha256sum --check
+          chmod +x kind clusterctl
+          echo "$PWD" >> "$GITHUB_PATH"
+
+      - name: Build the images
+        run: make docker-build docker-build-builder
+
+      - name: Create the management cluster
+        run: hack/e2e-up.sh
+
+      - name: Create and upgrade a Cluster
+        env:
+          # Leaves the Cluster for the next step. The runner is discarded anyway.
+          E2E_KEEP: "1"
+        run: make test-e2e
+
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          # Do not print Secrets here: the logs of public repositories are public.
+          set +e
+          df -h /
+          free -h
+          kubectl get pods -A -o wide
+          kubectl get clusters,machineimages,machines,kubevirtmachines,virtualmachineinstances -o wide
+          kubectl describe clusters,machineimages,machines
+          kubectl -n imprint-system logs deployment/imprint-controller-manager --tail=200
+          kubectl -n imprint-builds describe pods
+          for pod in $(kubectl -n imprint-builds get pods -o name); do
+            kubectl -n imprint-builds logs "$pod" --all-containers --tail=200
+          done
+          kubectl get events -A --sort-by=.lastTimestamp | tail -100
