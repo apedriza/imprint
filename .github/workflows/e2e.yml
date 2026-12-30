@@ -1,10 +1,11 @@
 name: E2E
 
-# Creates and upgrades a real Cluster, which takes about 40 minutes, so it does not run for pull requests.
+# Creates and upgrades a real Cluster, which takes about 20 minutes, so it does not run for pull requests.
 # Start it by hand for the ones that need it.
 on:
   push:
     branches: [main]
+    paths-ignore: [docs/**, "**.md"]
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:

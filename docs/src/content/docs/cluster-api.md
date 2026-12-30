@@ -1,4 +1,7 @@
-# Cluster API integration
+---
+title: Cluster API integration
+description: Set up the runtime extension and use it with a ClusterClass.
+---
 
 Imprint is a CAPI [runtime extension](https://cluster-api.sigs.k8s.io/tasks/experimental-features/runtime-sdk/).
 It needs CAPI 1.15 with the `RuntimeSDK` feature gate, and only works for Clusters with a ClusterClass.
@@ -6,8 +9,8 @@ It needs CAPI 1.15 with the `RuntimeSDK` feature gate, and only works for Cluste
 ## Setup
 
 1. Register the extension with an `ExtensionConfig` whose name starts with `imprint`
-   ([sample](../config/samples/extensionconfig.yaml)).
-2. Add the patch to the ClusterClass ([sample](../config/samples/clusterclass/clusterclass.yaml)):
+   ([sample](https://github.com/apedriza/imprint/blob/main/config/samples/extensionconfig.yaml)).
+2. Add the patch to the ClusterClass ([sample](https://github.com/apedriza/imprint/blob/main/config/samples/clusterclass/clusterclass.yaml)):
 
    ```yaml
    patches:
@@ -52,7 +55,7 @@ hook that creates them is only called for new Clusters and for upgrades. Adding 
 kubectl get cluster <name> -o jsonpath='{.status.conditions[?(@.type=="TopologyReconciled")].message}'
 ```
 
-If it is waiting for a MachineImage, see [when it is not Ready](machineimage.md#when-it-is-not-ready). CAPI
+If it is waiting for a MachineImage, see [when it is not Ready](../machineimage/#when-it-is-not-ready). CAPI
 asks again every 30 seconds.
 
 ## Security

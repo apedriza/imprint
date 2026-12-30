@@ -6,6 +6,8 @@ bootstrap data only carries what is specific to each one: join token, certificat
 
 Change the version of a Cluster, and Imprint builds the new image before CAPI replaces the machines.
 
+Documentation: <https://apedriza.github.io/imprint/>
+
 > Imprint is an experimental project. Read the [limitations](#limitations) first.
 
 ## Architecture
@@ -27,9 +29,9 @@ Bootstrap, control plane and infrastructure providers are not modified.
 
 - **`MachineImage`** asks for an image: Kubernetes version, OS, architecture and repository. The
   controller builds it in a Job, or reuses it if it is already in the registry, and reports it by digest.
-  See [MachineImage](docs/machineimage.md).
+  See [MachineImage](docs/src/content/docs/machineimage.md).
 - **The runtime extension** connects it to clusters that use a ClusterClass. See
-  [Cluster API integration](docs/cluster-api.md).
+  [Cluster API integration](docs/src/content/docs/cluster-api.md).
 
 | Hook | What Imprint does |
 |---|---|
@@ -96,7 +98,7 @@ kubectl patch cluster demo --type merge -p '{"spec":{"topology":{"version":"v1.3
 - One infrastructure provider (CAPK) and one OS (CentOS Stream 10).
 - Only clusters with a ClusterClass are automated. Others can use `status.image` of a MachineImage by hand.
 - Images cannot be customized without changing the recipe and rebuilding Imprint.
-- **Builds are privileged.** Read the [security notes](docs/machineimage.md#security) before installing it.
+- **Builds are privileged.** Read the [security notes](docs/src/content/docs/machineimage.md#security) before installing it.
 - Neither images in the registry nor MachineImages are deleted when nothing uses them.
 - CAPI cannot reconcile these clusters while Imprint is down. Running machines are not affected.
 - Images are not signed.
@@ -104,7 +106,8 @@ kubectl patch cluster demo --type merge -p '{"spec":{"topology":{"version":"v1.3
 - Nodes still download `kube-proxy` and CoreDNS while a cluster is being upgraded: each image only has the ones
   for its own version, and CAPI keeps the previous version of CoreDNS by default. Creating a cluster downloads
   no Kubernetes images.
-- Only tested with arm64 images, in nested virtualization on Apple silicon. **amd64, the default, is untested.**
+- Only tested with clusters of one control plane and one worker, on virtual machines: amd64 in CI, and arm64 on
+  Apple silicon.
 
 ## Development
 
@@ -113,7 +116,7 @@ make test lint
 ```
 
 `make test-e2e` creates and upgrades a real cluster in the environment made by
-[hack/e2e-up.sh](hack/e2e-up.sh), which needs Linux with KVM. See [local testing](docs/local-testing.md).
+[hack/e2e-up.sh](hack/e2e-up.sh), which needs Linux with KVM. See [local testing](docs/src/content/docs/local-testing.md).
 
 ## License
 

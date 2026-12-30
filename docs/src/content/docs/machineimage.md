@@ -1,7 +1,10 @@
-# MachineImage
+---
+title: MachineImage
+description: How Imprint builds a node image, and what each condition means.
+---
 
 A `MachineImage` asks Imprint for an OS image with Kubernetes preinstalled.
-See [the sample](../config/samples/v1alpha1_machineimage.yaml).
+See [the sample](https://github.com/apedriza/imprint/blob/main/config/samples/v1alpha1_machineimage.yaml).
 
 ## How a build works
 

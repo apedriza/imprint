@@ -66,7 +66,7 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
 .PHONY: test-e2e
-test-e2e: ## Create and upgrade a real Cluster in the environment made by hack/e2e-up.sh. Takes about 30 minutes.
+test-e2e: ## Create and upgrade a real Cluster in the environment made by hack/e2e-up.sh. Takes about 20 minutes.
 	go test -tags e2e ./test/e2e -v -count=1 -timeout 2h
 
 .PHONY: lint

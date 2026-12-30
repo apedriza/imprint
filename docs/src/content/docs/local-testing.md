@@ -1,8 +1,11 @@
-# Local testing
+---
+title: Local testing
+description: Run the e2e test on your machine.
+---
 
 The e2e test creates a Cluster with one control plane and one worker, checks that no Kubernetes image is
 downloaded at boot, and upgrades it. It needs Linux with KVM, kind, kubectl and clusterctl, about 20 GB of
-memory and 30 GB of disk, and takes about 30 minutes.
+memory and 30 GB of disk, and takes about 20 minutes.
 
 ```bash
 make docker-build IMG=imprint:e2e
@@ -24,7 +27,7 @@ make test-e2e
 hack/e2e-down.sh
 ```
 
-In CI, the [E2E workflow](../.github/workflows/e2e.yml) does the same on amd64 for every push to `main`, once a
+In CI, the [E2E workflow](https://github.com/apedriza/imprint/blob/main/.github/workflows/e2e.yml) does the same on amd64 for every push to `main`, once a
 week and when started by hand.
 
 | Variable | |
@@ -50,7 +53,7 @@ Verified on an M3 Pro (macOS 15) with arm64 images, in a Lima VM with Fedora 44 
 (`--vm-type=vz --nested-virt`), using podman.
 
 - **Guests hang early in boot.** Nested KVM loses MSIs delivered through the GIC ITS (seen on kernels 6.19
-  and 7.3). [its-off-hook.sh](../test/e2e/config-apple-silicon/its-off-hook.sh) turns the ITS off. It needs
+  and 7.3). [its-off-hook.sh](https://github.com/apedriza/imprint/blob/main/test/e2e/config-apple-silicon/its-off-hook.sh) turns the ITS off. It needs
   `disableHotplug` and `placePCIDevicesOnRootComplex`, because PCIe root ports require MSI-X, and the
   `Sidecar` feature gate of KubeVirt.
 - **etcd loses its leader when a second control plane joins.** `fdatasync` takes over 300 ms at times inside

@@ -28,3 +28,8 @@ go.work
 
 # Kubeconfig might contain secrets
 *.kubeconfig
+
+# Documentation site
+docs/node_modules
+docs/dist
+docs/.astro
