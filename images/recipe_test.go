@@ -40,7 +40,7 @@ func TestRecipeHashMatchesBuildScript(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	for _, d := range []string{"centos-bootc", "builder"} {
+	for _, d := range []string{"centos-bootc", "centos-bootc-k0s", "builder"} {
 		if err := os.CopyFS(dir+"/"+d, os.DirFS(d)); err != nil {
 			t.Fatal(err)
 		}
@@ -61,11 +61,13 @@ func TestRecipeHashMatchesBuildScript(t *testing.T) {
 }
 
 func TestDefaultBaseImageMatchesContainerfile(t *testing.T) {
-	content, err := os.ReadFile("centos-bootc/Containerfile")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(content), "ARG BASE_IMAGE="+build.DefaultCentOSStream10Image+"\n") {
-		t.Error("the Containerfile and build.DefaultCentOSStream10Image use different base images")
+	for _, path := range []string{"centos-bootc/Containerfile", "centos-bootc-k0s/Containerfile"} {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(content), "ARG BASE_IMAGE="+build.DefaultCentOSStream10Image+"\n") {
+			t.Errorf("%s and build.DefaultCentOSStream10Image use different base images", path)
+		}
 	}
 }

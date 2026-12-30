@@ -65,9 +65,10 @@ vet: ## Run go vet against code.
 test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
+E2E_RUN ?= .
 .PHONY: test-e2e
-test-e2e: ## Create and upgrade a real Cluster in the environment made by hack/e2e-up.sh. Takes about 20 minutes.
-	go test -tags e2e ./test/e2e -v -count=1 -timeout 2h
+test-e2e: ## Create and upgrade real Clusters in the environment made by hack/e2e-up.sh. Set E2E_RUN=TestUpstream or TestK0s for only one.
+	go test -tags e2e ./test/e2e -v -count=1 -timeout 2h -run "$(E2E_RUN)"
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter

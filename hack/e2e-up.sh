@@ -2,8 +2,8 @@
 # Copyright 2026 The Imprint Authors.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Creates the management cluster for the e2e test: kind, a local registry, KubeVirt, Cluster API with
-# CAPK, and Imprint. Needs KVM, kind, kubectl and clusterctl.
+# Creates the management cluster for the e2e tests: kind, a local registry, KubeVirt, Cluster API with
+# CAPK and k0smotron, and Imprint. Needs KVM, kind, kubectl and clusterctl.
 #
 # IMG and BUILDER_IMG are the local images to deploy. With podman, also set CONTAINER_TOOL=podman and
 # KIND_EXPERIMENTAL_PROVIDER=podman.
@@ -16,6 +16,7 @@ KIND_NODE_IMAGE=${KIND_NODE_IMAGE:-kindest/node:v1.36.4@sha256:099e049362a1526b2
 KUBEVIRT_VERSION=${KUBEVIRT_VERSION:-v1.9.1}
 CAPI_VERSION=${CAPI_VERSION:-v1.15.1}
 CAPK_VERSION=${CAPK_VERSION:-v0.11.2}
+K0SMOTRON_VERSION=${K0SMOTRON_VERSION:-v2.3.5}
 FLANNEL_VERSION=${FLANNEL_VERSION:-v0.29.0}
 REGISTRY=$KIND_CLUSTER-registry
 REGISTRY_PORT=${REGISTRY_PORT:-5001}
@@ -55,8 +56,9 @@ kubectl apply -f "$release/kubevirt-cr.yaml" >/dev/null
 # Only the Apple silicon workaround uses the Sidecar feature gate.
 kubectl -n kubevirt patch kubevirt kubevirt --type merge \
   -p '{"spec":{"configuration":{"developerConfiguration":{"featureGates":["Sidecar"]}}}}'
-EXP_RUNTIME_SDK=true clusterctl init --core "cluster-api:$CAPI_VERSION" --bootstrap "kubeadm:$CAPI_VERSION" \
-  --control-plane "kubeadm:$CAPI_VERSION" --infrastructure "kubevirt:$CAPK_VERSION" --wait-providers
+EXP_RUNTIME_SDK=true clusterctl init --core "cluster-api:$CAPI_VERSION" --infrastructure "kubevirt:$CAPK_VERSION" \
+  --bootstrap "kubeadm:$CAPI_VERSION,k0sproject-k0smotron:$K0SMOTRON_VERSION" \
+  --control-plane "kubeadm:$CAPI_VERSION,k0sproject-k0smotron:$K0SMOTRON_VERSION" --wait-providers
 
 echo "==> Imprint"
 kubectl kustomize config/deploy |

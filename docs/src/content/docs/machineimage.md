@@ -9,8 +9,8 @@ See [the sample](https://github.com/apedriza/imprint/blob/main/config/samples/v1
 ## How a build works
 
 1. The controller hashes everything that defines the image: the recipe in `images/`, the base image
-   digest, the Kubernetes version, the architecture and the format. The tag is
-   `<version>-<architecture>-<hash>`.
+   digest, the Kubernetes version and distribution, the architecture and the format. The tag is
+   `<version>-<architecture>-<hash>`, with a `-` instead of the `+` of k0s versions.
 2. If the tag is already in the registry, it is reused and nothing is built.
 3. Otherwise a Job in the `imprint-builds` namespace builds and pushes it. MachineImages asking for the
    same image in the same repository share that Job, and its credentials are the ones of the

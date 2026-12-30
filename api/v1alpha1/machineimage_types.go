@@ -51,6 +51,18 @@ type BaseOS string
 // BaseOSCentOSStream10 is CentOS Stream 10 (bootc).
 const BaseOSCentOSStream10 BaseOS = "centos-stream-10"
 
+// Distribution is a Kubernetes distribution Imprint knows how to install.
+// +kubebuilder:validation:Enum=upstream;k0s
+type Distribution string
+
+const (
+	// DistributionUpstream has the packages of the Kubernetes project, for the kubeadm providers of
+	// Cluster API.
+	DistributionUpstream Distribution = "upstream"
+	// DistributionK0s is k0s, for the k0smotron providers of Cluster API.
+	DistributionK0s Distribution = "k0s"
+)
+
 // Architecture is a CPU architecture, as named by Go and OCI.
 // +kubebuilder:validation:Enum=amd64;arm64
 type Architecture string
@@ -63,13 +75,22 @@ type ImageFormat string
 const ImageFormatContainerDisk ImageFormat = "containerDisk"
 
 // MachineImageSpec defines the image to build. Everything except the credentials is immutable.
+// +kubebuilder:validation:XValidation:rule="(self.distribution == 'k0s') == self.kubernetesVersion.contains('+k0s.')",message="kubernetesVersion must have a +k0s.N suffix with the k0s distribution, and only with it"
 type MachineImageSpec struct {
-	// kubernetesVersion is the Kubernetes version to install, for example v1.36.8.
+	// kubernetesVersion is the Kubernetes version to install, for example v1.36.8, or v1.36.8+k0s.0 with
+	// the k0s distribution.
 	// +required
 	// +kubebuilder:validation:MaxLength=32
-	// +kubebuilder:validation:Pattern=`^v1\.[0-9]+\.[0-9]+$`
+	// +kubebuilder:validation:Pattern=`^v1\.[0-9]+\.[0-9]+(\+k0s\.[0-9]+)?$`
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="kubernetesVersion is immutable"
 	KubernetesVersion string `json:"kubernetesVersion"`
+
+	// distribution is the Kubernetes distribution to install. It must be the one that the bootstrap and
+	// control plane providers of the machines use.
+	// +optional
+	// +kubebuilder:default=upstream
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="distribution is immutable"
+	Distribution Distribution `json:"distribution,omitempty"`
 
 	// baseOS is the operating system of the image.
 	// +optional

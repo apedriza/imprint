@@ -29,17 +29,18 @@ They go in the `ExtensionConfig`. The `settings` of the patch in a ClusterClass 
 | Setting | Default | |
 |---|---|---|
 | `repository` | Required | Where images are published, without tag. |
+| `distribution` | `upstream` | `upstream` or `k0s`. See [Kubernetes distributions](../distributions/). |
 | `architecture` | `amd64` | `amd64` or `arm64`. |
 | `baseOS` | `centos-stream-10` | |
 | `credentialsSecret` | None | Secret with push access, in the namespace of each Cluster. Only used when a MachineImage is created; to change it later, edit the MachineImage. |
 
-**Changing the repository, architecture or OS of existing Clusters** makes them look for other
+**Changing the repository, architecture, distribution or OS of existing Clusters** makes them look for other
 MachineImages. Create those first, as explained below, and expect the machines to be replaced.
 
 ## MachineImages
 
 Each namespace has one MachineImage per version and settings, shared by its Clusters. Its name is
-`<version>-<hash of the settings>`.
+`<version>-<hash of the settings>`, with a `-` instead of the `+` of k0s versions.
 
 They are not deleted with the Clusters. **Do not delete one that a Cluster still uses**: CAPI stops
 reconciling the topology of that Cluster, and its `TopologyReconciled` condition says which MachineImage is

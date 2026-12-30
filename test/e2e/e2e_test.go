@@ -16,7 +16,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package e2e creates and upgrades a real Cluster in the environment made by hack/e2e-up.sh.
+// Package e2e creates and upgrades real Clusters in the environment made by hack/e2e-up.sh.
 package e2e
 
 import (
@@ -36,9 +36,52 @@ var (
 	containerTool = cmp.Or(os.Getenv("CONTAINER_TOOL"), "docker")
 	configDir     = cmp.Or(os.Getenv("E2E_CONFIG"), "config")
 	architecture  = cmp.Or(os.Getenv("E2E_ARCHITECTURE"), runtime.GOARCH)
-	oldVersion    = cmp.Or(os.Getenv("E2E_VERSION"), "v1.35.12")
-	newVersion    = cmp.Or(os.Getenv("E2E_UPGRADE_VERSION"), "v1.36.8")
 )
+
+// distribution is what changes between the tests.
+type distribution struct {
+	class        string
+	controlPlane string
+	oldVersion   string
+	newVersion   string
+	// labels of the Cluster.
+	labels string
+	// registry of the images baked into the disk.
+	registry string
+	// upgradePulls are the images that may be downloaded during an upgrade: both versions of them run on
+	// all nodes for a while, and each disk only has the ones for its version.
+	upgradePulls []string
+}
+
+func TestUpstream(t *testing.T) {
+	testCreateAndUpgrade(t, distribution{
+		class: "imprint", controlPlane: "kubeadmcontrolplanes",
+		oldVersion: cmp.Or(os.Getenv("E2E_VERSION"), "v1.35.12"),
+		newVersion: cmp.Or(os.Getenv("E2E_UPGRADE_VERSION"), "v1.36.8"),
+		labels:     "cni: flannel", registry: "registry.k8s.io/",
+		upgradePulls: []string{"registry.k8s.io/kube-proxy:", "registry.k8s.io/coredns/coredns:"},
+	})
+}
+
+func TestK0s(t *testing.T) {
+	testCreateAndUpgrade(t, distribution{
+		class: "imprint-k0s", controlPlane: "k0scontrolplanes",
+		oldVersion: cmp.Or(os.Getenv("E2E_K0S_VERSION"), "v1.35.12+k0s.0"),
+		newVersion: cmp.Or(os.Getenv("E2E_K0S_UPGRADE_VERSION"), "v1.36.8+k0s.0"),
+		// k0s has its own network plugin.
+		registry: "quay.io/k0sproject/",
+		upgradePulls: []string{"quay.io/k0sproject/kube-proxy:", "quay.io/k0sproject/kube-router:",
+			"quay.io/k0sproject/cni-node:", "quay.io/k0sproject/coredns:", "quay.io/k0sproject/metrics-server:"},
+	})
+}
+
+// kubeletVersion returns the version nodes report. k0s leaves out the last part of its versions.
+func kubeletVersion(version string) string {
+	if base, _, ok := strings.Cut(version, "+k0s."); ok {
+		return base + "+k0s"
+	}
+	return version
+}
 
 const (
 	buildTimeout   = 25 * time.Minute
@@ -63,13 +106,13 @@ apiVersion: cluster.x-k8s.io/v1beta2
 kind: Cluster
 metadata:
   name: e2e
-  labels: {cni: flannel}
+  labels: {%s}
 spec:
   clusterNetwork:
     pods: {cidrBlocks: [10.243.0.0/16]}
     services: {cidrBlocks: [10.95.0.0/16]}
   topology:
-    classRef: {name: imprint}
+    classRef: {name: %s}
     version: %s
     controlPlane: {replicas: 1}
     workers:
@@ -166,7 +209,7 @@ func publishedImage(t *testing.T, version string, blocked func() string) string 
 
 // checkMachines waits until there are only a control plane and a worker, Ready and at a version, and
 // checks that they boot the expected image without other downloads. It returns the UIDs of the Machines.
-func checkMachines(t *testing.T, version, image string, allowedPulls ...string) []string {
+func checkMachines(t *testing.T, version, image, registry string, allowedPulls ...string) []string {
 	t.Helper()
 	kubeconfig := ""
 	eventually(t, machineTimeout, "two Ready nodes at "+version, func() string {
@@ -180,7 +223,7 @@ func checkMachines(t *testing.T, version, image string, allowedPulls ...string) 
 		if err != nil {
 			return "the workload API is not available"
 		}
-		if want := version + " True"; nodes != want+"\n"+want {
+		if want := kubeletVersion(version) + " True"; nodes != want+"\n"+want {
 			return "nodes are " + strings.ReplaceAll(nodes, "\n", ", ")
 		}
 		return ""
@@ -198,19 +241,19 @@ func checkMachines(t *testing.T, version, image string, allowedPulls ...string) 
 	if images != image+"\n"+image {
 		t.Errorf("the machines use %q, want %s", images, image)
 	}
-	checkNoPulls(t, kubeconfig, allowedPulls...)
+	checkNoPulls(t, kubeconfig, registry, allowedPulls...)
 	return strings.Fields(must(t)(kubectl("get", "machines", "-o", "jsonpath={.items[*].metadata.uid}")))
 }
 
 // checkNoPulls checks that every Kubernetes container started from an image baked into the disk, except for
 // the allowed ones.
-func checkNoPulls(t *testing.T, kubeconfig string, allowed ...string) {
+func checkNoPulls(t *testing.T, kubeconfig, registry string, allowed ...string) {
 	t.Helper()
 	events := must(t)(workload(kubeconfig, "get", "events", "-A", "--field-selector", "reason=Pulled", "-o",
 		`jsonpath={range .items[*]}{.message}{"\n"}{end}`))
 	baked := 0
 	for line := range strings.Lines(events) {
-		if !strings.Contains(line, "registry.k8s.io/") {
+		if !strings.Contains(line, registry) {
 			continue
 		}
 		if strings.Contains(line, "already present on machine") {
@@ -224,12 +267,12 @@ func checkNoPulls(t *testing.T, kubeconfig string, allowed ...string) {
 	}
 }
 
-func TestCreateAndUpgrade(t *testing.T) {
+func testCreateAndUpgrade(t *testing.T, d distribution) {
 	must(t)(run(fmt.Sprintf(extensionConfig, kindCluster, architecture), "kubectl", "apply", "-f", "-"))
 	must(t)(kubectl("wait", "extensionconfig/imprint", "--for=condition=Discovered", "--timeout=2m"))
 	must(t)(kubectl("apply", "-k", configDir))
 	eventually(t, 2*time.Minute, "ClusterClass ready", func() string {
-		out, err := kubectl("get", "clusterclass", "imprint", "-o",
+		out, err := kubectl("get", "clusterclass", d.class, "-o",
 			`jsonpath={.status.conditions[?(@.type=="VariablesReady")].status}`)
 		if err != nil || out != "True" {
 			return "the ClusterClass is not ready"
@@ -237,7 +280,7 @@ func TestCreateAndUpgrade(t *testing.T) {
 		return ""
 	})
 
-	must(t)(run(fmt.Sprintf(cluster, oldVersion), "kubectl", "apply", "-f", "-"))
+	must(t)(run(fmt.Sprintf(cluster, d.labels, d.class, d.oldVersion), "kubectl", "apply", "-f", "-"))
 	if os.Getenv("E2E_KEEP") == "" {
 		t.Cleanup(func() {
 			if _, err := kubectl("delete", "cluster", "e2e", "--timeout=5m"); err != nil {
@@ -245,18 +288,18 @@ func TestCreateAndUpgrade(t *testing.T) {
 			}
 		})
 	}
-	oldImage := publishedImage(t, oldVersion, func() string {
-		out, err := kubectl("get", "kubeadmcontrolplanes,machinedeployments,machines", "-o", "name")
+	oldImage := publishedImage(t, d.oldVersion, func() string {
+		out, err := kubectl("get", d.controlPlane+",machinedeployments,machines", "-o", "name")
 		return cmp.Or(out, errorText(err))
 	})
-	oldMachines := checkMachines(t, oldVersion, oldImage)
+	oldMachines := checkMachines(t, d.oldVersion, oldImage, d.registry)
 
 	must(t)(kubectl("patch", "cluster", "e2e", "--type=merge", "-p",
-		`{"spec":{"topology":{"version":"`+newVersion+`"}}}`))
-	newImage := publishedImage(t, newVersion, func() string {
-		out, err := kubectl("get", "kubeadmcontrolplanes,machinedeployments", "-o",
+		`{"spec":{"topology":{"version":"`+d.newVersion+`"}}}`))
+	newImage := publishedImage(t, d.newVersion, func() string {
+		out, err := kubectl("get", d.controlPlane+",machinedeployments", "-o",
 			`jsonpath={range .items[*]}{.spec.version}{.spec.template.spec.version}{"\n"}{end}`)
-		if err == nil && out == oldVersion+"\n"+oldVersion {
+		if err == nil && out == d.oldVersion+"\n"+d.oldVersion {
 			return ""
 		}
 		return cmp.Or(out, errorText(err))
@@ -264,9 +307,7 @@ func TestCreateAndUpgrade(t *testing.T) {
 	if newImage == oldImage {
 		t.Fatal("both versions have the same image")
 	}
-	// Both versions of these run on all nodes for a while, and each disk only has the ones for its version.
-	newMachines := checkMachines(t, newVersion, newImage,
-		"registry.k8s.io/kube-proxy:", "registry.k8s.io/coredns/coredns:")
+	newMachines := checkMachines(t, d.newVersion, newImage, d.registry, d.upgradePulls...)
 	for _, uid := range newMachines {
 		if slices.Contains(oldMachines, uid) {
 			t.Errorf("Machine %s was not replaced", uid)

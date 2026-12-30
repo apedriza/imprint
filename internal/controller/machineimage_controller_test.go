@@ -124,6 +124,8 @@ func must(err error) {
 	}
 }
 
+const testVersion = "v1.36.8"
+
 // newImage returns a MachineImage in its own namespace, pushing to its own repository.
 func newImage(t *testing.T) *imprintv1.MachineImage {
 	t.Helper()
@@ -132,7 +134,7 @@ func newImage(t *testing.T) *imprintv1.MachineImage {
 	return &imprintv1.MachineImage{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "image"},
 		Spec: imprintv1.MachineImageSpec{
-			KubernetesVersion: "v1.36.8",
+			KubernetesVersion: testVersion,
 			Repository:        registryHost + "/" + ns,
 		},
 	}
@@ -443,6 +445,7 @@ func TestValidation(t *testing.T) {
 	waitJob(t, mi)
 	for name, change := range map[string]func(*imprintv1.MachineImageSpec){
 		"kubernetesVersion": func(s *imprintv1.MachineImageSpec) { s.KubernetesVersion = "v1.36.9" },
+		"distribution":      func(s *imprintv1.MachineImageSpec) { s.Distribution = imprintv1.DistributionK0s },
 		"architecture":      func(s *imprintv1.MachineImageSpec) { s.Architecture = "arm64" },
 		"repository":        func(s *imprintv1.MachineImageSpec) { s.Repository = "example.com/other" },
 	} {
@@ -462,6 +465,24 @@ func TestValidation(t *testing.T) {
 		invalid.Spec.KubernetesVersion = version
 		if err := k8s.Create(ctx, invalid); !apierrors.IsInvalid(err) {
 			t.Errorf("version %q: got %v, want a validation error", version, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		distribution imprintv1.Distribution
+		version      string
+		valid        bool
+	}{
+		{"", testVersion, true},
+		{imprintv1.DistributionK0s, "v1.36.8+k0s.0", true},
+		{imprintv1.DistributionK0s, testVersion, false},
+		{"", "v1.36.8+k0s.0", false},
+		{"other", testVersion, false},
+	} {
+		mi := newImage(t)
+		mi.Spec.Distribution, mi.Spec.KubernetesVersion = tc.distribution, tc.version
+		if err := k8s.Create(ctx, mi); (err == nil) != tc.valid || (err != nil && !apierrors.IsInvalid(err)) {
+			t.Errorf("distribution %q with version %s: got %v, want valid = %t", tc.distribution, tc.version, err, tc.valid)
 		}
 	}
 }

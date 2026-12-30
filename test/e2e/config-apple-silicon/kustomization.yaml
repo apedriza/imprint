@@ -46,3 +46,16 @@ patches:
               value: "5000"
             - name: unsafe-no-fsync
               value: "true"
+- target:
+    kind: K0sControlPlaneTemplate
+  patch: |-
+    # For the same reason.
+    - op: add
+      path: /spec/template/spec/k0sConfigSpec/k0s/spec/storage
+      value:
+        type: etcd
+        etcd:
+          extraArgs:
+            heartbeat-interval: "500"
+            election-timeout: "5000"
+            unsafe-no-fsync: "true"

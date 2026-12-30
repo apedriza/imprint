@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +30,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	runtimehooksv1 "sigs.k8s.io/cluster-api/api/runtime/hooks/v1alpha1"
 	"sigs.k8s.io/cluster-api/utils/runtimesdk/server"
@@ -361,6 +363,30 @@ func TestMachineImageNameIsStable(t *testing.T) {
 	}
 	if want := "v1.35.12-56d4acc9"; image.Name != want {
 		t.Fatalf("got %s, want %s", image.Name, want)
+	}
+}
+
+func TestDistributionSetting(t *testing.T) {
+	custom := map[string]string{SettingDistribution: "upstream"}
+	maps.Copy(custom, settings)
+	upstream, err := newMachineImage(namespace, oldVer, custom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := published(t, oldVer, ""); upstream.Name != want.Name || upstream.Spec.Distribution != "upstream" {
+		t.Errorf("upstream must be the default: got %s, want %s", upstream.Name, want.Name)
+	}
+
+	custom[SettingDistribution] = "k0s"
+	k0s, err := newMachineImage(namespace, "v1.36.8+k0s.0", custom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "v1.36.8-k0s.0-5fc228a4"; k0s.Name != want || k0s.Spec.Distribution != imprintv1.DistributionK0s {
+		t.Errorf("got %s with distribution %s, want %s", k0s.Name, k0s.Spec.Distribution, want)
+	}
+	if errs := validation.IsDNS1123Subdomain(k0s.Name); len(errs) > 0 {
+		t.Errorf("invalid name: %v", errs)
 	}
 }
 

@@ -7,7 +7,8 @@ You need a management cluster with:
 
 - [KubeVirt](https://kubevirt.io), and nodes of the architecture of the images with room for privileged builds.
 - CAPI with the kubeadm providers and [CAPK](https://github.com/kubernetes-sigs/cluster-api-provider-kubevirt),
-  installed with `EXP_RUNTIME_SDK=true`. This also installs cert-manager.
+  installed with `EXP_RUNTIME_SDK=true`. This also installs cert-manager. For k0s, see
+  [Kubernetes distributions](../distributions/).
 - An OCI registry that both the build Jobs and the nodes can reach.
 
 There are no published releases yet, so build and push both images. They must come from the same commit.

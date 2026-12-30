@@ -26,7 +26,7 @@ import (
 	"slices"
 )
 
-//go:embed all:centos-bootc all:builder
+//go:embed all:centos-bootc all:centos-bootc-k0s all:builder
 var recipe embed.FS
 
 // RecipeHash identifies the content of the recipe. builder/build.sh computes the same value from the

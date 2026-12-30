@@ -20,7 +20,7 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 
 <CardGrid>
   <Card title="Nothing to install at boot" icon="rocket">
-    Machines start with containerd, the kubelet and the Kubernetes container images already on disk.
+    Machines start with containerd, the kubelet or k0s, and the Kubernetes container images already on disk.
   </Card>
   <Card title="Upgrades wait for the image" icon="approve-check">
     Cluster API does not touch the machines until the image is published. If the build fails, the cluster stays as it is.

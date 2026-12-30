@@ -27,7 +27,7 @@ flowchart LR
 
 Bootstrap, control plane and infrastructure providers are not modified.
 
-- **`MachineImage`** asks for an image: Kubernetes version, OS, architecture and repository. The
+- **`MachineImage`** asks for an image: Kubernetes version and distribution, OS, architecture and repository. The
   controller builds it in a Job, or reuses it if it is already in the registry, and reports it by digest.
   See [MachineImage](docs/src/content/docs/machineimage.md).
 - **The runtime extension** connects it to clusters that use a ClusterClass. See
@@ -40,7 +40,7 @@ Bootstrap, control plane and infrastructure providers are not modified.
 | `GeneratePatches` | Sets the image in each `KubevirtMachineTemplate`, for the version of its own control plane or MachineDeployment. It never waits. |
 
 The image is CentOS Stream 10 ([bootc](https://bootc-dev.github.io/bootc/)) with containerd, kubelet,
-kubeadm and kubectl, published as a KubeVirt containerDisk. Its recipe is in [images/](images).
+kubeadm and kubectl, or with k0s, published as a KubeVirt containerDisk. The recipes are in [images/](images).
 
 ## Quickstart
 
@@ -48,7 +48,8 @@ You need a management cluster with:
 
 - [KubeVirt](https://kubevirt.io), and nodes of the architecture of the images with room for privileged builds.
 - CAPI with the kubeadm providers and [CAPK](https://github.com/kubernetes-sigs/cluster-api-provider-kubevirt),
-  installed with `EXP_RUNTIME_SDK=true`. This also installs cert-manager.
+  installed with `EXP_RUNTIME_SDK=true`. This also installs cert-manager. For k0s, see
+  [Kubernetes distributions](docs/src/content/docs/distributions.md).
 - An OCI registry that both the build Jobs and the nodes can reach.
 
 There are no published releases yet, so build and push both images. They must come from the same commit.
@@ -95,7 +96,7 @@ kubectl patch cluster demo --type merge -p '{"spec":{"topology":{"version":"v1.3
 
 ## Limitations
 
-- One infrastructure provider (CAPK) and one OS (CentOS Stream 10).
+- One infrastructure provider (CAPK), one OS (CentOS Stream 10) and two distributions (upstream and k0s).
 - Only clusters with a ClusterClass are automated. Others can use `status.image` of a MachineImage by hand.
 - Images cannot be customized without changing the recipe and rebuilding Imprint.
 - **Builds are privileged.** Read the [security notes](docs/src/content/docs/machineimage.md#security) before installing it.
@@ -104,8 +105,8 @@ kubectl patch cluster demo --type merge -p '{"spec":{"topology":{"version":"v1.3
 - Images are not signed.
 - RuntimeSDK is an alpha feature of CAPI.
 - Nodes still download `kube-proxy` and CoreDNS while a cluster is being upgraded: each image only has the ones
-  for its own version, and CAPI keeps the previous version of CoreDNS by default. Creating a cluster downloads
-  no Kubernetes images.
+  for its own version, and CAPI keeps the previous version of CoreDNS by default. With k0s, they also download
+  its network plugin. Creating a cluster downloads no Kubernetes images.
 - Only tested with clusters of one control plane and one worker, on virtual machines: amd64 in CI, and arm64 on
   Apple silicon.
 
@@ -115,7 +116,7 @@ kubectl patch cluster demo --type merge -p '{"spec":{"topology":{"version":"v1.3
 make test lint
 ```
 
-`make test-e2e` creates and upgrades a real cluster in the environment made by
+`make test-e2e` creates and upgrades a real cluster per distribution in the environment made by
 [hack/e2e-up.sh](hack/e2e-up.sh), which needs Linux with KVM. See [local testing](docs/src/content/docs/local-testing.md).
 
 ## License

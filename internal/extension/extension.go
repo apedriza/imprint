@@ -50,6 +50,8 @@ const (
 	SettingCredentialsSecret = "credentialsSecret"
 	// SettingArchitecture is the architecture of the machines. Defaults to amd64.
 	SettingArchitecture = "architecture"
+	// SettingDistribution is the Kubernetes distribution of the machines. Defaults to upstream.
+	SettingDistribution = "distribution"
 	// SettingBaseOS is the operating system of the machines. Defaults to centos-stream-10.
 	SettingBaseOS = "baseOS"
 )
@@ -327,11 +329,15 @@ func newMachineImage(namespace, version string, settings map[string]string) (*im
 	}
 	image := &imprintv1.MachineImage{Spec: imprintv1.MachineImageSpec{
 		KubernetesVersion: version,
+		Distribution:      imprintv1.DistributionUpstream,
 		BaseOS:            imprintv1.BaseOSCentOSStream10,
 		Architecture:      "amd64",
 		Format:            imprintv1.ImageFormatContainerDisk,
 		Repository:        repository,
 	}}
+	if value := settings[SettingDistribution]; value != "" {
+		image.Spec.Distribution = imprintv1.Distribution(value)
+	}
 	if value := settings[SettingBaseOS]; value != "" {
 		image.Spec.BaseOS = imprintv1.BaseOS(value)
 	}
@@ -343,10 +349,14 @@ func newMachineImage(namespace, version string, settings map[string]string) (*im
 	}
 
 	// Computing the name in a different way would leave existing Clusters without their images.
-	hash := sha256.Sum256([]byte(strings.Join([]string{string(image.Spec.BaseOS),
-		string(image.Spec.Architecture), string(image.Spec.Format), repository}, "\n")))
+	inputs := []string{string(image.Spec.BaseOS), string(image.Spec.Architecture), string(image.Spec.Format), repository}
+	if image.Spec.Distribution != imprintv1.DistributionUpstream {
+		inputs = append(inputs, string(image.Spec.Distribution))
+	}
+	hash := sha256.Sum256([]byte(strings.Join(inputs, "\n")))
 	image.Namespace = namespace
-	image.Name = version + "-" + hex.EncodeToString(hash[:])[:8]
+	// Names cannot have the "+" of versions such as v1.36.8+k0s.0.
+	image.Name = strings.ReplaceAll(version, "+", "-") + "-" + hex.EncodeToString(hash[:])[:8]
 	return image, nil
 }
 

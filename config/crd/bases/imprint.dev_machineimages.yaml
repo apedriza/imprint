@@ -95,6 +95,18 @@ spec:
                 required:
                 - name
                 type: object
+              distribution:
+                default: upstream
+                description: |-
+                  distribution is the Kubernetes distribution to install. It must be the one that the bootstrap and
+                  control plane providers of the machines use.
+                enum:
+                - upstream
+                - k0s
+                type: string
+                x-kubernetes-validations:
+                - message: distribution is immutable
+                  rule: self == oldSelf
               format:
                 default: containerDisk
                 description: format is the format the image is published in.
@@ -105,10 +117,11 @@ spec:
                 - message: format is immutable
                   rule: self == oldSelf
               kubernetesVersion:
-                description: kubernetesVersion is the Kubernetes version to install,
-                  for example v1.36.8.
+                description: |-
+                  kubernetesVersion is the Kubernetes version to install, for example v1.36.8, or v1.36.8+k0s.0 with
+                  the k0s distribution.
                 maxLength: 32
-                pattern: ^v1\.[0-9]+\.[0-9]+$
+                pattern: ^v1\.[0-9]+\.[0-9]+(\+k0s\.[0-9]+)?$
                 type: string
                 x-kubernetes-validations:
                 - message: kubernetesVersion is immutable
@@ -128,6 +141,10 @@ spec:
             - kubernetesVersion
             - repository
             type: object
+            x-kubernetes-validations:
+            - message: kubernetesVersion must have a +k0s.N suffix with the k0s distribution,
+                and only with it
+              rule: (self.distribution == 'k0s') == self.kubernetesVersion.contains('+k0s.')
           status:
             description: MachineImageStatus defines the observed state of MachineImage.
             properties:

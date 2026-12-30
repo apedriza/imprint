@@ -66,11 +66,12 @@ func TestHashIsStable(t *testing.T) {
 func TestHashCoversEveryInput(t *testing.T) {
 	base := mustFor(t, testConfig(), testSpec())
 	for name, change := range map[string]func(*Config, *imprintv1.MachineImageSpec){
-		"recipe":     func(c *Config, _ *imprintv1.MachineImageSpec) { c.RecipeHash = "changed" },
-		"base image": func(c *Config, _ *imprintv1.MachineImageSpec) { c.BaseImages[imprintv1.BaseOSCentOSStream10] = "x" },
-		"version":    func(_ *Config, s *imprintv1.MachineImageSpec) { s.KubernetesVersion = "v1.36.9" },
-		"arch":       func(_ *Config, s *imprintv1.MachineImageSpec) { s.Architecture = "arm64" },
-		"format":     func(_ *Config, s *imprintv1.MachineImageSpec) { s.Format = "other" },
+		"recipe":       func(c *Config, _ *imprintv1.MachineImageSpec) { c.RecipeHash = "changed" },
+		"base image":   func(c *Config, _ *imprintv1.MachineImageSpec) { c.BaseImages[imprintv1.BaseOSCentOSStream10] = "x" },
+		"version":      func(_ *Config, s *imprintv1.MachineImageSpec) { s.KubernetesVersion = "v1.36.9" },
+		"arch":         func(_ *Config, s *imprintv1.MachineImageSpec) { s.Architecture = "arm64" },
+		"format":       func(_ *Config, s *imprintv1.MachineImageSpec) { s.Format = "other" },
+		"distribution": func(_ *Config, s *imprintv1.MachineImageSpec) { s.Distribution = imprintv1.DistributionK0s },
 	} {
 		c, s := testConfig(), testSpec()
 		change(&c, &s)
@@ -89,6 +90,31 @@ func TestHashCoversEveryInput(t *testing.T) {
 	}
 	if other.Name == base.Name {
 		t.Error("builds for different repositories share a Job")
+	}
+}
+
+func TestDistribution(t *testing.T) {
+	c := testConfig()
+	distribution := func(b *Build) string {
+		for _, e := range c.Job(b, &imprintv1.MachineImage{Spec: testSpec()}).Spec.Template.Spec.Containers[0].Env {
+			if e.Name == "DISTRIBUTION" {
+				return e.Value
+			}
+		}
+		return ""
+	}
+
+	unset, upstream := testSpec(), testSpec()
+	upstream.Distribution = imprintv1.DistributionUpstream
+	if a, b := mustFor(t, c, unset), mustFor(t, c, upstream); a.Name != b.Name || distribution(a) != "upstream" {
+		t.Error("upstream must be the default")
+	}
+
+	k0s := testSpec()
+	k0s.Distribution, k0s.KubernetesVersion = imprintv1.DistributionK0s, "v1.36.8+k0s.0"
+	b := mustFor(t, c, k0s)
+	if !strings.HasPrefix(b.Tag.TagStr(), "v1.36.8-k0s.0-amd64-") || distribution(b) != "k0s" {
+		t.Errorf("unexpected tag %s for distribution %q", b.Tag.TagStr(), distribution(b))
 	}
 }
 

@@ -1,0 +1,181 @@
+# A ClusterClass for KubeVirt and k0s, with the k0smotron providers, whose machines use the images built by
+# Imprint. Clusters need a k0s version, such as v1.36.8+k0s.0.
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: ClusterClass
+metadata:
+  name: imprint-k0s
+spec:
+  infrastructure:
+    templateRef:
+      apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+      kind: KubevirtClusterTemplate
+      name: imprint-k0s
+  controlPlane:
+    templateRef:
+      apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+      kind: K0sControlPlaneTemplate
+      name: imprint-k0s
+    machineInfrastructure:
+      templateRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+        kind: KubevirtMachineTemplate
+        name: imprint-k0s-control-plane
+  workers:
+    machineDeployments:
+    - class: default
+      bootstrap:
+        templateRef:
+          apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+          kind: K0sWorkerConfigTemplate
+          name: imprint-k0s
+      infrastructure:
+        templateRef:
+          apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+          kind: KubevirtMachineTemplate
+          name: imprint-k0s-worker
+  patches:
+  - name: imprint
+    external:
+      # <handler>.<name of the ExtensionConfig>. The hooks only act on ClusterClasses with this patch.
+      generatePatchesExtension: generate-patches.imprint
+      settings:
+        distribution: k0s
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: KubevirtClusterTemplate
+metadata:
+  name: imprint-k0s
+spec:
+  template:
+    spec:
+      controlPlaneServiceTemplate:
+        spec:
+          type: ClusterIP
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: K0sControlPlaneTemplate
+metadata:
+  name: imprint-k0s
+spec:
+  template:
+    spec:
+      # Replaces the machines. The default, InPlace, updates k0s inside them instead.
+      updateStrategy: Recreate
+      k0sConfigSpec:
+        # k0s is in the image.
+        preInstalledK0s: true
+        k0sInstallDir: /usr/bin
+        args:
+        - --enable-worker
+        # The Service that CAPK creates for the control plane only has the port of the API server. Without
+        # konnectivity, the control plane must reach the nodes directly.
+        - --disable-components=konnectivity-server
+        k0s:
+          apiVersion: k0s.k0sproject.io/v1beta1
+          kind: ClusterConfig
+          metadata:
+            name: k0s
+          spec:
+            api:
+              extraArgs:
+                # For the readiness probe below. RBAC still limits anonymous requests to the health and version
+                # endpoints.
+                anonymous-auth: "true"
+        postK0sCommands:
+        # CAPK waits for this content, but k0smotron leaves the file empty.
+        - mkdir -p /run/cluster-api && echo success > /run/cluster-api/bootstrap-success.complete
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: K0sWorkerConfigTemplate
+metadata:
+  name: imprint-k0s
+spec:
+  template:
+    spec:
+      preInstalledK0s: true
+      k0sInstallDir: /usr/bin
+      postK0sCommands:
+      - mkdir -p /run/cluster-api && echo success > /run/cluster-api/bootstrap-success.complete
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: KubevirtMachineTemplate
+metadata:
+  name: imprint-k0s-control-plane
+spec:
+  template:
+    spec:
+      virtualMachineBootstrapCheck:
+        checkStrategy: ssh
+      virtualMachineTemplate:
+        spec:
+          runStrategy: Always
+          template:
+            spec:
+              domain:
+                cpu:
+                  cores: 2
+                memory:
+                  guest: 2500Mi
+                devices:
+                  disks:
+                  - name: root
+                    disk:
+                      bus: virtio
+                  interfaces:
+                  - name: default
+                    bridge: {}
+              networks:
+              - name: default
+                pod: {}
+              # Without it, the Service of the control plane sends traffic to new machines before their API
+              # server runs, and k0s fails to join.
+              readinessProbe:
+                httpGet:
+                  scheme: HTTPS
+                  port: 6443
+                  path: /readyz
+                periodSeconds: 2
+                timeoutSeconds: 5
+              evictionStrategy: External
+              volumes:
+              - name: root
+                containerDisk:
+                  # Imprint replaces it. For a private registry, also set imagePullSecret here.
+                  image: set-by-imprint
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: KubevirtMachineTemplate
+metadata:
+  name: imprint-k0s-worker
+spec:
+  template:
+    spec:
+      virtualMachineBootstrapCheck:
+        checkStrategy: ssh
+      virtualMachineTemplate:
+        spec:
+          runStrategy: Always
+          template:
+            spec:
+              domain:
+                cpu:
+                  cores: 2
+                memory:
+                  guest: 2Gi
+                devices:
+                  disks:
+                  - name: root
+                    disk:
+                      bus: virtio
+                  interfaces:
+                  - name: default
+                    bridge: {}
+              networks:
+              - name: default
+                pod: {}
+              evictionStrategy: External
+              volumes:
+              - name: root
+                containerDisk:
+                  # Imprint replaces it. For a private registry, also set imagePullSecret here.
+                  image: set-by-imprint

@@ -6,7 +6,8 @@
 #
 # Inputs (environment):
 #   IMAGE               repository:tag to push
-#   KUBERNETES_VERSION  for example v1.36.8
+#   DISTRIBUTION        upstream or k0s
+#   KUBERNETES_VERSION  for example v1.36.8, or v1.36.8+k0s.0 for k0s
 #   BASE_IMAGE          bootc base image, by digest
 #   RECIPE_HASH         recipe the controller computed the tag from
 #   REGISTRY_INSECURE   "true" to push over plain HTTP
@@ -28,11 +29,17 @@ if [[ "${actual}" != "${RECIPE_HASH}" ]]; then
   exit 1
 fi
 
-echo "==> Building the bootc image for Kubernetes ${KUBERNETES_VERSION}"
+case "${DISTRIBUTION}" in
+  upstream) context=centos-bootc ;;
+  k0s) context=centos-bootc-k0s ;;
+  *) echo "unknown distribution ${DISTRIBUTION}" >&2; exit 1 ;;
+esac
+
+echo "==> Building the bootc image for Kubernetes ${KUBERNETES_VERSION} (${DISTRIBUTION})"
 podman build --network host \
   --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
   --build-arg "KUBERNETES_VERSION=${KUBERNETES_VERSION#v}" \
-  --tag localhost/imprint-node "${recipe}/centos-bootc"
+  --tag localhost/imprint-node "${recipe}/${context}"
 
 echo "==> Converting it to qcow2"
 # image-builder only sets up SELinux and /dev for containers when it finds the marker file of podman or

@@ -36,7 +36,7 @@ import (
 )
 
 const (
-	// DefaultCentOSStream10Image must match the default in images/centos-bootc/Containerfile.
+	// DefaultCentOSStream10Image must match the default in the Containerfiles of images/centos-bootc*.
 	DefaultCentOSStream10Image = "quay.io/centos-bootc/centos-bootc@sha256:0df2ed8fd881b36b34f559c59eb5c4a51992f69b1ce05203307ce29ed1a76f87"
 
 	// ServiceAccount runs the build pods. It has no API access.
@@ -87,6 +87,14 @@ func (c *Config) For(spec imprintv1.MachineImageSpec) (*Build, error) {
 	if !ok {
 		return nil, fmt.Errorf("unsupported base OS %q", spec.BaseOS)
 	}
+	if spec.Distribution == "" {
+		spec.Distribution = imprintv1.DistributionUpstream
+	}
+	// Left out of the hash for upstream, which was the only one before the field existed.
+	distribution := spec.Distribution
+	if distribution == imprintv1.DistributionUpstream {
+		distribution = ""
+	}
 
 	// Field order and names are part of the hash: changing them rebuilds every image.
 	inputs, err := json.Marshal(struct {
@@ -95,7 +103,8 @@ func (c *Config) For(spec imprintv1.MachineImageSpec) (*Build, error) {
 		KubernetesVersion string
 		Architecture      imprintv1.Architecture
 		Format            imprintv1.ImageFormat
-	}{c.RecipeHash, baseImage, spec.KubernetesVersion, spec.Architecture, spec.Format})
+		Distribution      imprintv1.Distribution `json:",omitempty"`
+	}{c.RecipeHash, baseImage, spec.KubernetesVersion, spec.Architecture, spec.Format, distribution})
 	if err != nil {
 		return nil, err
 	}
@@ -110,8 +119,9 @@ func (c *Config) For(spec imprintv1.MachineImageSpec) (*Build, error) {
 	if insecure {
 		opts = append(opts, name.Insecure)
 	}
-	tag, err := name.NewTag(fmt.Sprintf("%s:%s-%s-%s", repository.Name(), spec.KubernetesVersion,
-		spec.Architecture, hash[:hashLength]), opts...)
+	// Tags cannot have the "+" of versions such as v1.36.8+k0s.0.
+	tag, err := name.NewTag(fmt.Sprintf("%s:%s-%s-%s", repository.Name(),
+		strings.ReplaceAll(spec.KubernetesVersion, "+", "-"), spec.Architecture, hash[:hashLength]), opts...)
 	if err != nil {
 		return nil, fmt.Errorf("invalid repository: %w", err)
 	}
@@ -142,6 +152,7 @@ func (c *Config) Job(b *Build, owner *imprintv1.MachineImage) *batchv1.Job {
 		Image: c.BuilderImage,
 		Env: []corev1.EnvVar{
 			{Name: "IMAGE", Value: b.Tag.Name()},
+			{Name: "DISTRIBUTION", Value: string(b.spec.Distribution)},
 			{Name: "KUBERNETES_VERSION", Value: b.spec.KubernetesVersion},
 			{Name: "BASE_IMAGE", Value: b.baseImage},
 			{Name: "RECIPE_HASH", Value: c.RecipeHash},

@@ -3,5 +3,6 @@ resources:
 - v1alpha1_machineimage.yaml
 - extensionconfig.yaml
 - clusterclass
+- clusterclass-k0s
 - cluster.yaml
 # +kubebuilder:scaffold:manifestskustomizesamples
