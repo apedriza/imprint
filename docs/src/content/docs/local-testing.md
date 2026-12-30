@@ -4,7 +4,8 @@ description: Run the e2e tests on your machine.
 ---
 
 There is an e2e test per distribution. Each one creates a Cluster with one control plane and one worker, checks
-that no Kubernetes image is downloaded at boot, and upgrades it. They need Linux with KVM, kind, kubectl and
+that no Kubernetes image is downloaded at boot. The upstream one is also upgraded, but
+[Cluster API blocks upgrades with k0s](../distributions/#upgrades-are-blocked). They need Linux with KVM, kind, kubectl and
 clusterctl, about 20 GB of memory and 30 GB of disk, and take about 20 minutes each.
 
 ```bash
@@ -35,7 +36,7 @@ week and when started by hand.
 | `CONTAINER_TOOL`, `KIND_EXPERIMENTAL_PROVIDER` | Set both to `podman` to use it instead of Docker. |
 | `E2E_RUN` | `TestUpstream` or `TestK0s`, to run only one with `make test-e2e`. |
 | `E2E_VERSION`, `E2E_UPGRADE_VERSION` | Kubernetes versions for `TestUpstream`. |
-| `E2E_K0S_VERSION`, `E2E_K0S_UPGRADE_VERSION` | k0s versions for `TestK0s`. |
+| `E2E_K0S_VERSION`, `E2E_K0S_UPGRADE_VERSION` | k0s versions for `TestK0s`. Without the second one, which is the default, it does not upgrade. |
 | `E2E_KEEP=1` | Keeps the Cluster after the test. Use it with `E2E_RUN`, because both tests use the same name. |
 | `E2E_CONFIG=config-apple-silicon` | Workarounds for Apple silicon, see below. |
 

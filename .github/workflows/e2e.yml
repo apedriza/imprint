@@ -1,7 +1,7 @@
 name: E2E
 
-# Creates and upgrades a real Cluster per distribution, which takes about 20 minutes, so it does not run for
-# pull requests. Start it by hand for the ones that need it.
+# Creates a real Cluster per distribution, and upgrades the upstream one, which takes about 20 minutes, so it
+# does not run for pull requests. Start it by hand for the ones that need it.
 on:
   push:
     branches: [main]
@@ -72,7 +72,7 @@ jobs:
       - name: Create the management cluster
         run: hack/e2e-up.sh
 
-      - name: Create and upgrade a Cluster
+      - name: Run the test
         env:
           # Leaves the Cluster for the next step. The runner is discarded anyway.
           E2E_KEEP: "1"

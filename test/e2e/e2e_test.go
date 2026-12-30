@@ -43,7 +43,8 @@ type distribution struct {
 	class        string
 	controlPlane string
 	oldVersion   string
-	newVersion   string
+	// newVersion is empty to skip the upgrade.
+	newVersion string
 	// labels of the Cluster.
 	labels string
 	// registry of the images baked into the disk.
@@ -67,7 +68,8 @@ func TestK0s(t *testing.T) {
 	testCreateAndUpgrade(t, distribution{
 		class: "imprint-k0s", controlPlane: "k0scontrolplanes",
 		oldVersion: cmp.Or(os.Getenv("E2E_K0S_VERSION"), "v1.35.12+k0s.0"),
-		newVersion: cmp.Or(os.Getenv("E2E_K0S_UPGRADE_VERSION"), "v1.36.8+k0s.0"),
+		// Cluster API blocks this upgrade: https://github.com/kubernetes-sigs/cluster-api/issues/14086.
+		newVersion: os.Getenv("E2E_K0S_UPGRADE_VERSION"),
 		// k0s has its own network plugin.
 		registry: "quay.io/k0sproject/",
 		upgradePulls: []string{"quay.io/k0sproject/kube-proxy:", "quay.io/k0sproject/kube-router:",
@@ -293,6 +295,10 @@ func testCreateAndUpgrade(t *testing.T, d distribution) {
 		return cmp.Or(out, errorText(err))
 	})
 	oldMachines := checkMachines(t, d.oldVersion, oldImage, d.registry)
+	if d.newVersion == "" {
+		t.Log("the upgrade is not tested")
+		return
+	}
 
 	must(t)(kubectl("patch", "cluster", "e2e", "--type=merge", "-p",
 		`{"spec":{"topology":{"version":"`+d.newVersion+`"}}}`))
