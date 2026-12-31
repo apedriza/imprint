@@ -1,7 +1,7 @@
 # Copyright The Imprint Authors.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Bootable node image: CentOS Stream bootc + k0s, which includes containerd and the kubelet.
+# Bootable node image: a bootc system of the Fedora family + k0s, which includes containerd and the kubelet.
 # Nothing machine-specific or secret may be added here.
 
 ARG BASE_IMAGE=quay.io/centos-bootc/centos-bootc@sha256:0df2ed8fd881b36b34f559c59eb5c4a51992f69b1ce05203307ce29ed1a76f87
@@ -52,8 +52,11 @@ RUN <<'EOF'
 set -euo pipefail
 systemctl set-default multi-user.target
 # k0smotron installs and starts the k0s service with cloud-init.
-systemctl enable sshd.service cloud-init-local.service cloud-init.service \
-  cloud-config.service cloud-final.service
+systemctl enable sshd.service
+# The units of cloud-init depend on its version.
+for unit in cloud-init-main cloud-init-local cloud-init-network cloud-init cloud-config cloud-final; do
+  if [ -e "/usr/lib/systemd/system/${unit}.service" ]; then systemctl enable "${unit}.service"; fi
+done
 # CAPK adds its SSH user to the "users" group. bootc keeps that group only in /usr/lib/group,
 # where cloud-init sees it but useradd does not, so it must also be in /etc/group.
 grep -q '^users:' /etc/group || grep '^users:' /usr/lib/group >> /etc/group

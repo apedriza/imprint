@@ -52,8 +52,13 @@ const (
 	SettingArchitecture = "architecture"
 	// SettingDistribution is the Kubernetes distribution of the machines. Defaults to upstream.
 	SettingDistribution = "distribution"
-	// SettingBaseOS is the operating system of the machines. Defaults to centos-stream-10.
-	SettingBaseOS = "baseOS"
+	// SettingBootcImage is the operating system of the machines, as a bootc image by digest. Without it or a
+	// cloud image, they have the default one of Imprint.
+	SettingBootcImage = "bootcImage"
+	// SettingCloudImageURL is the operating system of the machines, as a disk image.
+	SettingCloudImageURL = "cloudImageURL"
+	// SettingCloudImageSHA256 is the checksum of the disk image. Required with it.
+	SettingCloudImageSHA256 = "cloudImageSHA256"
 )
 
 const (
@@ -330,26 +335,35 @@ func newMachineImage(namespace, version string, settings map[string]string) (*im
 	image := &imprintv1.MachineImage{Spec: imprintv1.MachineImageSpec{
 		KubernetesVersion: version,
 		Distribution:      imprintv1.DistributionUpstream,
-		BaseOS:            imprintv1.BaseOSCentOSStream10,
 		Architecture:      "amd64",
-		Format:            imprintv1.ImageFormatContainerDisk,
-		Repository:        repository,
+		Platform:          imprintv1.Platform{KubeVirt: &imprintv1.KubeVirtPlatform{Repository: repository}},
 	}}
 	if value := settings[SettingDistribution]; value != "" {
 		image.Spec.Distribution = imprintv1.Distribution(value)
-	}
-	if value := settings[SettingBaseOS]; value != "" {
-		image.Spec.BaseOS = imprintv1.BaseOS(value)
 	}
 	if value := settings[SettingArchitecture]; value != "" {
 		image.Spec.Architecture = imprintv1.Architecture(value)
 	}
 	if value := settings[SettingCredentialsSecret]; value != "" {
-		image.Spec.CredentialsSecretRef = &imprintv1.SecretReference{Name: value}
+		image.Spec.Platform.KubeVirt.CredentialsSecretRef = &imprintv1.SecretReference{Name: value}
 	}
 
 	// Computing the name in a different way would leave existing Clusters without their images.
-	inputs := []string{string(image.Spec.BaseOS), string(image.Spec.Architecture), string(image.Spec.Format), repository}
+	source := "centos-stream-10"
+	bootc, url, checksum := settings[SettingBootcImage], settings[SettingCloudImageURL], settings[SettingCloudImageSHA256]
+	switch {
+	case bootc != "" && url+checksum != "":
+		return nil, fmt.Errorf("the %q and %q settings exclude each other", SettingBootcImage, SettingCloudImageURL)
+	case bootc != "":
+		image.Spec.OS = &imprintv1.OperatingSystem{Bootc: &imprintv1.BootcImage{Image: bootc}}
+		source = bootc
+	case url != "" && checksum != "":
+		image.Spec.OS = &imprintv1.OperatingSystem{CloudImage: &imprintv1.CloudImage{URL: url, SHA256: checksum}}
+		source = checksum
+	case url+checksum != "":
+		return nil, fmt.Errorf("the %q and %q settings need each other", SettingCloudImageURL, SettingCloudImageSHA256)
+	}
+	inputs := []string{source, string(image.Spec.Architecture), "containerDisk", repository}
 	if image.Spec.Distribution != imprintv1.DistributionUpstream {
 		inputs = append(inputs, string(image.Spec.Distribution))
 	}

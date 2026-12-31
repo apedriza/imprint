@@ -128,7 +128,8 @@ func TestBeforeClusterCreate(t *testing.T) {
 	}
 	image := images[0]
 	if image.Namespace != namespace || image.Spec.KubernetesVersion != oldVer || image.Spec.Architecture != arch ||
-		image.Spec.Repository != settings[SettingRepository] || image.Spec.CredentialsSecretRef.Name != "push" {
+		image.Spec.Platform.KubeVirt.Repository != settings[SettingRepository] ||
+		image.Spec.Platform.KubeVirt.CredentialsSecretRef.Name != "push" || image.Spec.OS != nil {
 		t.Fatalf("unexpected MachineImage: %+v", image)
 	}
 
@@ -387,6 +388,44 @@ func TestDistributionSetting(t *testing.T) {
 	}
 	if errs := validation.IsDNS1123Subdomain(k0s.Name); len(errs) > 0 {
 		t.Errorf("invalid name: %v", errs)
+	}
+}
+
+func TestOperatingSystemSettings(t *testing.T) {
+	const url, checksum, image = "https://example.com/os.img", "abc", "example.com/os@sha256:abc"
+	names := map[string]string{published(t, newVer, "").Name: "default"}
+	for name, tc := range map[string]struct {
+		bootc, url, checksum string
+		message              string
+	}{
+		"bootc":               {bootc: image},
+		"cloud image":         {url: url, checksum: checksum},
+		"both":                {bootc: image, url: url, checksum: checksum, message: "exclude each other"},
+		"no checksum":         {url: url, message: "need each other"},
+		"checksum but no URL": {checksum: checksum, message: "need each other"},
+	} {
+		custom := map[string]string{
+			SettingBootcImage: tc.bootc, SettingCloudImageURL: tc.url, SettingCloudImageSHA256: tc.checksum,
+		}
+		maps.Copy(custom, settings)
+		m, err := newMachineImage(namespace, newVer, custom)
+		if tc.message != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Errorf("%s: got %v, want an error with %q", name, err, tc.message)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other, ok := names[m.Name]; ok {
+			t.Errorf("%s and %s share the MachineImage", name, other)
+		}
+		names[m.Name] = name
+		if (tc.bootc != "" && m.Spec.OS.Bootc.Image != tc.bootc) ||
+			(tc.url != "" && *m.Spec.OS.CloudImage != imprintv1.CloudImage{URL: tc.url, SHA256: tc.checksum}) {
+			t.Errorf("%s: unexpected os %+v", name, m.Spec.OS)
+		}
 	}
 }
 

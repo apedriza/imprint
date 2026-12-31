@@ -8,9 +8,14 @@ metadata:
 spec:
   kubernetesVersion: v1.36.8
   distribution: upstream
-  baseOS: centos-stream-10
   architecture: amd64
-  format: containerDisk
-  repository: registry.example.com/images/node
-  credentialsSecretRef:
-    name: registry-credentials
+  # Without os, the image has CentOS Stream 10.
+  os:
+    cloudImage:
+      url: https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
+      sha256: ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2
+  platform:
+    kubevirt:
+      repository: registry.example.com/images/node
+      credentialsSecretRef:
+        name: registry-credentials

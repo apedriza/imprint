@@ -8,7 +8,9 @@
 #   IMAGE               repository:tag to push
 #   DISTRIBUTION        upstream or k0s
 #   KUBERNETES_VERSION  for example v1.36.8, or v1.36.8+k0s.0 for k0s
-#   BASE_IMAGE          bootc base image, by digest
+#   BASE_IMAGE          bootc image of the operating system, by digest
+#   CLOUD_IMAGE_URL     disk image of the operating system, instead of BASE_IMAGE
+#   CLOUD_IMAGE_SHA256  its checksum
 #   RECIPE_HASH         recipe the controller computed the tag from
 #   REGISTRY_INSECURE   "true" to push over plain HTTP
 #   REGISTRY_AUTH_FILE  optional registry credentials; only used to push
@@ -29,26 +31,35 @@ if [[ "${actual}" != "${RECIPE_HASH}" ]]; then
   exit 1
 fi
 
-case "${DISTRIBUTION}" in
-  upstream) context=centos-bootc ;;
-  k0s) context=centos-bootc-k0s ;;
-  *) echo "unknown distribution ${DISTRIBUTION}" >&2; exit 1 ;;
-esac
-
-echo "==> Building the bootc image for Kubernetes ${KUBERNETES_VERSION} (${DISTRIBUTION})"
-podman build --network host \
-  --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
-  --build-arg "KUBERNETES_VERSION=${KUBERNETES_VERSION#v}" \
-  --tag localhost/imprint-node "${recipe}/${context}"
-
-echo "==> Converting it to qcow2"
-# image-builder only sets up SELinux and /dev for containers when it finds the marker file of podman or
-# Docker. Kubernetes does not create one, and without it labelling fails on nodes with SELinux.
-touch /run/.containerenv
-image-builder build --progress verbose --cache "${work}/store" --output-dir "${work}/output" \
-  --bootc-ref localhost/imprint-node qcow2
 mkdir "${work}/disk"
-find "${work}/output" -name '*.qcow2' -exec mv {} "${work}/disk/disk.qcow2" \;
+if [[ -n "${CLOUD_IMAGE_URL:-}" ]]; then
+  bash "${recipe}/cloud-image/build.sh" "${work}/disk/disk.qcow2"
+else
+  case "${DISTRIBUTION}" in
+    upstream) context=bootc ;;
+    k0s) context=bootc-k0s ;;
+    *) echo "unknown distribution ${DISTRIBUTION}" >&2; exit 1 ;;
+  esac
+
+  echo "==> Building the bootc image for Kubernetes ${KUBERNETES_VERSION} (${DISTRIBUTION})"
+  podman build --network host \
+    --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
+    --build-arg "KUBERNETES_VERSION=${KUBERNETES_VERSION#v}" \
+    --tag localhost/imprint-node "${recipe}/${context}"
+
+  echo "==> Converting it to qcow2"
+  # Some systems, such as Fedora, leave the choice of the root filesystem to the installer.
+  options=()
+  root_fs="$(podman run --rm --network none localhost/imprint-node bootc install print-configuration |
+    python3 -c 'import json, sys; print(((json.load(sys.stdin).get("filesystem") or {}).get("root") or {}).get("type") or "")')"
+  if [[ -z "${root_fs}" ]]; then options+=(--bootc-default-fs ext4); fi
+  # image-builder only sets up SELinux and /dev for containers when it finds the marker file of podman or
+  # Docker. Kubernetes does not create one, and without it labelling fails on nodes with SELinux.
+  touch /run/.containerenv
+  image-builder build --progress verbose --cache "${work}/store" --output-dir "${work}/output" \
+    "${options[@]}" --bootc-ref localhost/imprint-node qcow2
+  find "${work}/output" -name '*.qcow2' -exec mv {} "${work}/disk/disk.qcow2" \;
+fi
 
 echo "==> Publishing ${IMAGE}"
 # KubeVirt reads the disk as UID 107 (qemu).

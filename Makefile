@@ -67,7 +67,7 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 
 E2E_RUN ?= .
 .PHONY: test-e2e
-test-e2e: ## Create real Clusters, and upgrade the upstream one, in the environment made by hack/e2e-up.sh. Set E2E_RUN=TestUpstream or TestK0s for only one.
+test-e2e: ## Create real Clusters, and upgrade the ones without k0s, in the environment made by hack/e2e-up.sh. Set E2E_RUN=TestUpstream, TestUbuntu or TestK0s for only one.
 	go test -tags e2e ./test/e2e -v -count=1 -timeout 2h -run "$(E2E_RUN)"
 
 .PHONY: lint

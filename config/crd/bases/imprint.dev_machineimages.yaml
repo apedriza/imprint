@@ -73,28 +73,6 @@ spec:
                 x-kubernetes-validations:
                 - message: architecture is immutable
                   rule: self == oldSelf
-              baseOS:
-                default: centos-stream-10
-                description: baseOS is the operating system of the image.
-                enum:
-                - centos-stream-10
-                type: string
-                x-kubernetes-validations:
-                - message: baseOS is immutable
-                  rule: self == oldSelf
-              credentialsSecretRef:
-                description: |-
-                  credentialsSecretRef references a Secret of type kubernetes.io/dockerconfigjson, in the same
-                  namespace, with push access to the repository.
-                properties:
-                  name:
-                    description: name of the Secret.
-                    maxLength: 253
-                    minLength: 1
-                    type: string
-                required:
-                - name
-                type: object
               distribution:
                 default: upstream
                 description: |-
@@ -107,15 +85,6 @@ spec:
                 x-kubernetes-validations:
                 - message: distribution is immutable
                   rule: self == oldSelf
-              format:
-                default: containerDisk
-                description: format is the format the image is published in.
-                enum:
-                - containerDisk
-                type: string
-                x-kubernetes-validations:
-                - message: format is immutable
-                  rule: self == oldSelf
               kubernetesVersion:
                 description: |-
                   kubernetesVersion is the Kubernetes version to install, for example v1.36.8, or v1.36.8+k0s.0 with
@@ -126,25 +95,101 @@ spec:
                 x-kubernetes-validations:
                 - message: kubernetesVersion is immutable
                   rule: self == oldSelf
-              repository:
+              os:
                 description: |-
-                  repository is the OCI repository the image is pushed to, without tag or digest,
-                  for example registry.example.com/images/node.
-                  Images are never deleted from it, not even when the MachineImage is.
-                maxLength: 255
-                minLength: 1
-                type: string
+                  os is the operating system Kubernetes is installed on. Defaults to the bootc image that the operator
+                  of Imprint chose, which is CentOS Stream 10 unless changed.
+                properties:
+                  bootc:
+                    description: |-
+                      bootc is a system published as a bootable container image. Only the Fedora family is supported:
+                      Fedora, CentOS Stream, RHEL and the like.
+                    properties:
+                      image:
+                        description: |-
+                          image by digest, for example quay.io/centos-bootc/centos-bootc@sha256:<digest>. Builds pull it
+                          without credentials.
+                        maxLength: 512
+                        pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$
+                        type: string
+                    required:
+                    - image
+                    type: object
+                  cloudImage:
+                    description: |-
+                      cloudImage is a system published as a disk image for clouds. It needs cloud-init, apt and an ext4
+                      root filesystem, like the ones of Ubuntu and Debian.
+                    properties:
+                      sha256:
+                        description: sha256 is the checksum of the file, in hexadecimal.
+                        pattern: ^[a-f0-9]{64}$
+                        type: string
+                      url:
+                        description: |-
+                          url of the image, in any format that qemu-img reads, such as qcow2 or raw. It must be for the
+                          architecture of the MachineImage.
+                        maxLength: 1024
+                        pattern: ^https?://[^\s]+$
+                        type: string
+                    required:
+                    - sha256
+                    - url
+                    type: object
+                type: object
                 x-kubernetes-validations:
-                - message: repository is immutable
-                  rule: self == oldSelf
+                - message: exactly one of the fields in [bootc cloudImage] must be
+                    set
+                  rule: (has(self.bootc)?1:0)+(has(self.cloudImage)?1:0) == 1
+              platform:
+                description: platform is where the machines run. It decides the format
+                  of the image and where it is published.
+                properties:
+                  kubevirt:
+                    description: 'kubevirt publishes a containerDisk: a container
+                      image with a qcow2 disk.'
+                    properties:
+                      credentialsSecretRef:
+                        description: |-
+                          credentialsSecretRef references a Secret of type kubernetes.io/dockerconfigjson, in the same
+                          namespace, with push access to the repository.
+                        properties:
+                          name:
+                            description: name of the Secret.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      repository:
+                        description: |-
+                          repository is the OCI repository the image is pushed to, without tag or digest,
+                          for example registry.example.com/images/node.
+                          Images are never deleted from it, not even when the MachineImage is.
+                        maxLength: 255
+                        minLength: 1
+                        type: string
+                        x-kubernetes-validations:
+                        - message: repository is immutable
+                          rule: self == oldSelf
+                    required:
+                    - repository
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: exactly one of the fields in [kubevirt] must be set
+                  rule: (has(self.kubevirt)?1:0) == 1
             required:
             - kubernetesVersion
-            - repository
+            - platform
             type: object
             x-kubernetes-validations:
             - message: kubernetesVersion must have a +k0s.N suffix with the k0s distribution,
                 and only with it
               rule: (self.distribution == 'k0s') == self.kubernetesVersion.contains('+k0s.')
+            - message: os is immutable
+              rule: has(self.os) == has(oldSelf.os) && (!has(self.os) || self.os ==
+                oldSelf.os)
           status:
             description: MachineImageStatus defines the observed state of MachineImage.
             properties:

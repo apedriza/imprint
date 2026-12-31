@@ -44,13 +44,6 @@ const (
 	ReadyReasonInvalidSpec = "InvalidSpec"
 )
 
-// BaseOS is an operating system Imprint knows how to build.
-// +kubebuilder:validation:Enum=centos-stream-10
-type BaseOS string
-
-// BaseOSCentOSStream10 is CentOS Stream 10 (bootc).
-const BaseOSCentOSStream10 BaseOS = "centos-stream-10"
-
 // Distribution is a Kubernetes distribution Imprint knows how to install.
 // +kubebuilder:validation:Enum=upstream;k0s
 type Distribution string
@@ -67,15 +60,9 @@ const (
 // +kubebuilder:validation:Enum=amd64;arm64
 type Architecture string
 
-// ImageFormat is the format the image is published in.
-// +kubebuilder:validation:Enum=containerDisk
-type ImageFormat string
-
-// ImageFormatContainerDisk is a KubeVirt containerDisk with a qcow2 disk.
-const ImageFormatContainerDisk ImageFormat = "containerDisk"
-
 // MachineImageSpec defines the image to build. Everything except the credentials is immutable.
 // +kubebuilder:validation:XValidation:rule="(self.distribution == 'k0s') == self.kubernetesVersion.contains('+k0s.')",message="kubernetesVersion must have a +k0s.N suffix with the k0s distribution, and only with it"
+// +kubebuilder:validation:XValidation:rule="has(self.os) == has(oldSelf.os) && (!has(self.os) || self.os == oldSelf.os)",message="os is immutable"
 type MachineImageSpec struct {
 	// kubernetesVersion is the Kubernetes version to install, for example v1.36.8, or v1.36.8+k0s.0 with
 	// the k0s distribution.
@@ -92,24 +79,72 @@ type MachineImageSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="distribution is immutable"
 	Distribution Distribution `json:"distribution,omitempty"`
 
-	// baseOS is the operating system of the image.
-	// +optional
-	// +kubebuilder:default=centos-stream-10
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="baseOS is immutable"
-	BaseOS BaseOS `json:"baseOS,omitempty"`
-
 	// architecture is the CPU architecture of the image. Builds run on a node of that architecture.
 	// +optional
 	// +kubebuilder:default=amd64
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="architecture is immutable"
 	Architecture Architecture `json:"architecture,omitempty"`
 
-	// format is the format the image is published in.
+	// os is the operating system Kubernetes is installed on. Defaults to the bootc image that the operator
+	// of Imprint chose, which is CentOS Stream 10 unless changed.
 	// +optional
-	// +kubebuilder:default=containerDisk
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="format is immutable"
-	Format ImageFormat `json:"format,omitempty"`
+	OS *OperatingSystem `json:"os,omitempty"`
 
+	// platform is where the machines run. It decides the format of the image and where it is published.
+	// +required
+	Platform Platform `json:"platform"`
+}
+
+// OperatingSystem is the system Kubernetes is installed on. The operator of Imprint decides which sources
+// are allowed, because builds run its code with privileges.
+// +kubebuilder:validation:ExactlyOneOf=bootc;cloudImage
+type OperatingSystem struct {
+	// bootc is a system published as a bootable container image. Only the Fedora family is supported:
+	// Fedora, CentOS Stream, RHEL and the like.
+	// +optional
+	Bootc *BootcImage `json:"bootc,omitempty"`
+
+	// cloudImage is a system published as a disk image for clouds. It needs cloud-init, apt and an ext4
+	// root filesystem, like the ones of Ubuntu and Debian.
+	// +optional
+	CloudImage *CloudImage `json:"cloudImage,omitempty"`
+}
+
+// BootcImage is a bootable container image.
+type BootcImage struct {
+	// image by digest, for example quay.io/centos-bootc/centos-bootc@sha256:<digest>. Builds pull it
+	// without credentials.
+	// +required
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$`
+	Image string `json:"image"`
+}
+
+// CloudImage is a disk image with an installed operating system.
+type CloudImage struct {
+	// url of the image, in any format that qemu-img reads, such as qcow2 or raw. It must be for the
+	// architecture of the MachineImage.
+	// +required
+	// +kubebuilder:validation:MaxLength=1024
+	// +kubebuilder:validation:Pattern=`^https?://[^\s]+$`
+	URL string `json:"url"`
+
+	// sha256 is the checksum of the file, in hexadecimal.
+	// +required
+	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
+	SHA256 string `json:"sha256"`
+}
+
+// Platform is where the machines run. Each one has its own image format.
+// +kubebuilder:validation:ExactlyOneOf=kubevirt
+type Platform struct {
+	// kubevirt publishes a containerDisk: a container image with a qcow2 disk.
+	// +optional
+	KubeVirt *KubeVirtPlatform `json:"kubevirt,omitempty"`
+}
+
+// KubeVirtPlatform says where to publish a containerDisk.
+type KubeVirtPlatform struct {
 	// repository is the OCI repository the image is pushed to, without tag or digest,
 	// for example registry.example.com/images/node.
 	// Images are never deleted from it, not even when the MachineImage is.

@@ -27,7 +27,7 @@ flowchart LR
 
 Bootstrap, control plane and infrastructure providers are not modified.
 
-- **`MachineImage`** asks for an image: Kubernetes version and distribution, OS, architecture and repository. The
+- **`MachineImage`** asks for an image: Kubernetes version and distribution, architecture, OS and platform. The
   controller builds it in a Job, or reuses it if it is already in the registry, and reports it by digest.
   See [MachineImage](docs/src/content/docs/machineimage.md).
 - **The runtime extension** connects it to clusters that use a ClusterClass. See
@@ -39,8 +39,9 @@ Bootstrap, control plane and infrastructure providers are not modified.
 | `BeforeClusterUpgrade` | The same, for every version the upgrade goes through. |
 | `GeneratePatches` | Sets the image in each `KubevirtMachineTemplate`, for the version of its own control plane or MachineDeployment. It never waits. |
 
-The image is CentOS Stream 10 ([bootc](https://bootc-dev.github.io/bootc/)) with containerd, kubelet,
-kubeadm and kubectl, or with k0s, published as a KubeVirt containerDisk. The recipes are in [images/](images).
+The image has the operating system you choose, CentOS Stream 10 ([bootc](https://bootc-dev.github.io/bootc/)) by default, with
+containerd, kubelet, kubeadm and kubectl, or with k0s. It is published as a KubeVirt containerDisk. See
+[Operating systems](docs/src/content/docs/operating-systems.md). The recipes are in [images/](images).
 
 ## Quickstart
 
@@ -96,11 +97,13 @@ kubectl patch cluster demo --type merge -p '{"spec":{"topology":{"version":"v1.3
 
 ## Limitations
 
-- One infrastructure provider (CAPK), one OS (CentOS Stream 10) and two distributions (upstream and k0s).
+- One infrastructure provider (CAPK) and two distributions (upstream and k0s).
+- Two kinds of [operating systems](docs/src/content/docs/operating-systems.md): bootc images of the Fedora family, and cloud images with apt and an
+  ext4 root. Only CentOS Stream 10 and Ubuntu 24.04 are tested in CI.
 - **Clusters with k0s cannot be upgraded with a ClusterClass** in Cluster API 1.14 and later, because of
   [an open issue](https://github.com/kubernetes-sigs/cluster-api/issues/14086). Creating them works.
 - Only clusters with a ClusterClass are automated. Others can use `status.image` of a MachineImage by hand.
-- Images cannot be customized without changing the recipe and rebuilding Imprint.
+- What Imprint installs cannot be changed without rebuilding it. The operating system can be your own image.
 - **Builds are privileged.** Read the [security notes](docs/src/content/docs/machineimage.md#security) before installing it.
 - Neither images in the registry nor MachineImages are deleted when nothing uses them.
 - CAPI cannot reconcile these clusters while Imprint is down. Running machines are not affected.
@@ -118,7 +121,7 @@ kubectl patch cluster demo --type merge -p '{"spec":{"topology":{"version":"v1.3
 make test lint
 ```
 
-`make test-e2e` creates a real cluster per distribution, and upgrades the upstream one, in the environment made by
+`make test-e2e` creates real clusters, and upgrades the ones without k0s, in the environment made by
 [hack/e2e-up.sh](hack/e2e-up.sh), which needs Linux with KVM. See [local testing](docs/src/content/docs/local-testing.md).
 
 ## License

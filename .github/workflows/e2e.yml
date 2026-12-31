@@ -1,6 +1,6 @@
 name: E2E
 
-# Creates a real Cluster per distribution, and upgrades the upstream one, which takes about 20 minutes, so it
+# Creates a real Cluster per test, and upgrades the ones without k0s, which takes about 20 minutes, so it
 # does not run for pull requests. Start it by hand for the ones that need it.
 on:
   push:
@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [TestUpstream, TestK0s]
+        test: [TestUpstream, TestUbuntu, TestK0s]
     # Needs KVM and 16 GB of memory, which GitHub only gives to public repositories. Private ones need a
     # larger runner.
     runs-on: ubuntu-24.04

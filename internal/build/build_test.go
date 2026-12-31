@@ -23,26 +23,38 @@ import (
 	imprintv1 "github.com/apedriza/imprint/api/v1alpha1"
 )
 
-const testRecipe = "recipe"
+const (
+	testRecipe     = "recipe"
+	testRepository = "registry.example.com/node"
+	ubuntu         = "https://cloud-images.ubuntu.com/ubuntu.img"
+)
 
 func testConfig() Config {
 	return Config{
 		Namespace:    "builds",
 		BuilderImage: "builder:test",
 		RecipeHash:   testRecipe,
-		BaseImages:   map[imprintv1.BaseOS]string{imprintv1.BaseOSCentOSStream10: "base@sha256:1"},
 		MaxAttempts:  3,
+
+		DefaultBootcImage: "base@sha256:1",
+		OSSources:         ParseList(DefaultOSSources),
 	}
 }
 
 func testSpec() imprintv1.MachineImageSpec {
 	return imprintv1.MachineImageSpec{
 		KubernetesVersion: "v1.36.8",
-		BaseOS:            imprintv1.BaseOSCentOSStream10,
 		Architecture:      "amd64",
-		Format:            imprintv1.ImageFormatContainerDisk,
-		Repository:        "registry.example.com/node",
+		Platform:          imprintv1.Platform{KubeVirt: &imprintv1.KubeVirtPlatform{Repository: testRepository}},
 	}
+}
+
+func bootc(image string) *imprintv1.OperatingSystem {
+	return &imprintv1.OperatingSystem{Bootc: &imprintv1.BootcImage{Image: image}}
+}
+
+func cloudImage(url, checksum string) *imprintv1.OperatingSystem {
+	return &imprintv1.OperatingSystem{CloudImage: &imprintv1.CloudImage{URL: url, SHA256: checksum}}
 }
 
 func mustFor(t *testing.T, c Config, spec imprintv1.MachineImageSpec) *Build {
@@ -67,10 +79,11 @@ func TestHashCoversEveryInput(t *testing.T) {
 	base := mustFor(t, testConfig(), testSpec())
 	for name, change := range map[string]func(*Config, *imprintv1.MachineImageSpec){
 		"recipe":       func(c *Config, _ *imprintv1.MachineImageSpec) { c.RecipeHash = "changed" },
-		"base image":   func(c *Config, _ *imprintv1.MachineImageSpec) { c.BaseImages[imprintv1.BaseOSCentOSStream10] = "x" },
+		"default OS":   func(c *Config, _ *imprintv1.MachineImageSpec) { c.DefaultBootcImage = "x" },
+		"bootc image":  func(_ *Config, s *imprintv1.MachineImageSpec) { s.OS = bootc("quay.io/fedora/fedora-bootc@sha256:2") },
+		"cloud image":  func(_ *Config, s *imprintv1.MachineImageSpec) { s.OS = cloudImage(ubuntu, "3") },
 		"version":      func(_ *Config, s *imprintv1.MachineImageSpec) { s.KubernetesVersion = "v1.36.9" },
 		"arch":         func(_ *Config, s *imprintv1.MachineImageSpec) { s.Architecture = "arm64" },
-		"format":       func(_ *Config, s *imprintv1.MachineImageSpec) { s.Format = "other" },
 		"distribution": func(_ *Config, s *imprintv1.MachineImageSpec) { s.Distribution = imprintv1.DistributionK0s },
 	} {
 		c, s := testConfig(), testSpec()
@@ -82,14 +95,61 @@ func TestHashCoversEveryInput(t *testing.T) {
 
 	// Neither where the image goes nor who pushes it changes its content.
 	s := testSpec()
-	s.Repository = "registry.example.com/other"
-	s.CredentialsSecretRef = &imprintv1.SecretReference{Name: "x"}
+	s.Platform.KubeVirt.Repository = "registry.example.com/other"
+	s.Platform.KubeVirt.CredentialsSecretRef = &imprintv1.SecretReference{Name: "x"}
 	other := mustFor(t, testConfig(), s)
 	if other.Hash != base.Hash {
 		t.Error("the repository or the credentials change the hash")
 	}
 	if other.Name == base.Name {
 		t.Error("builds for different repositories share a Job")
+	}
+}
+
+func TestOperatingSystem(t *testing.T) {
+	c, s := testConfig(), testSpec()
+	implicit := mustFor(t, c, s)
+	s.OS = bootc(c.DefaultBootcImage)
+	if explicit := mustFor(t, c, s); explicit.Hash != implicit.Hash {
+		t.Error("asking for the default system builds another image")
+	}
+
+	s.OS = cloudImage(ubuntu, "3")
+	first := mustFor(t, c, s)
+	env := map[string]string{}
+	for _, e := range c.Job(first, &imprintv1.MachineImage{Spec: s}).Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	if env["CLOUD_IMAGE_URL"] != ubuntu || env["CLOUD_IMAGE_SHA256"] != "3" || env["BASE_IMAGE"] != "" {
+		t.Errorf("unexpected environment %v", env)
+	}
+	s.OS = cloudImage(ubuntu+"2", "3")
+	if second := mustFor(t, c, s); second.Hash != first.Hash {
+		t.Error("the URL of a cloud image changes the hash")
+	}
+}
+
+func TestOSSources(t *testing.T) {
+	for name, tc := range map[string]struct {
+		os      *imprintv1.OperatingSystem
+		sources []string
+		allowed bool
+	}{
+		"default prefix":       {bootc("quay.io/fedora/fedora-bootc@sha256:1"), ParseList(DefaultOSSources), true},
+		"other repository":     {bootc("quay.io/someone/os@sha256:1"), ParseList(DefaultOSSources), false},
+		"default URL":          {cloudImage(ubuntu, "1"), ParseList(DefaultOSSources), true},
+		"other URL":            {cloudImage("https://example.com/os.img", "1"), ParseList(DefaultOSSources), false},
+		"host as user":         {cloudImage("https://cloud-images.ubuntu.com@example.com/os.img", "1"), ParseList(DefaultOSSources), false},
+		"any":                  {cloudImage("https://example.com/os.img", "1"), []string{AnyOSSource}, true},
+		"none":                 {bootc("quay.io/fedora/fedora-bootc@sha256:1"), nil, false},
+		"the default, no list": {bootc("base@sha256:1"), nil, true},
+		"empty":                {&imprintv1.OperatingSystem{}, []string{AnyOSSource}, false},
+	} {
+		c, s := testConfig(), testSpec()
+		c.OSSources, s.OS = tc.sources, tc.os
+		if _, err := c.For(s); (err == nil) != tc.allowed {
+			t.Errorf("%s: got %v, want allowed = %t", name, err, tc.allowed)
+		}
 	}
 }
 
@@ -120,10 +180,10 @@ func TestDistribution(t *testing.T) {
 
 func TestForRejects(t *testing.T) {
 	for name, change := range map[string]func(*imprintv1.MachineImageSpec){
-		"unknown OS":             func(s *imprintv1.MachineImageSpec) { s.BaseOS = "other" },
-		"repository with tag":    func(s *imprintv1.MachineImageSpec) { s.Repository = "registry.example.com/node:v1" },
-		"repository with digest": func(s *imprintv1.MachineImageSpec) { s.Repository = "registry.example.com/node@sha256:1" },
-		"repository with spaces": func(s *imprintv1.MachineImageSpec) { s.Repository = "registry.example.com/a b" },
+		"no platform":            func(s *imprintv1.MachineImageSpec) { s.Platform.KubeVirt = nil },
+		"repository with tag":    func(s *imprintv1.MachineImageSpec) { s.Platform.KubeVirt.Repository += ":v1" },
+		"repository with digest": func(s *imprintv1.MachineImageSpec) { s.Platform.KubeVirt.Repository += "@sha256:1" },
+		"repository with spaces": func(s *imprintv1.MachineImageSpec) { s.Platform.KubeVirt.Repository += " b" },
 	} {
 		s := testSpec()
 		change(&s)
@@ -174,7 +234,7 @@ func TestJob(t *testing.T) {
 		t.Error("a build without credentials must not mount any")
 	}
 
-	mi.Spec.CredentialsSecretRef = &imprintv1.SecretReference{Name: "creds"}
+	mi.Spec.Platform.KubeVirt.CredentialsSecretRef = &imprintv1.SecretReference{Name: "creds"}
 	pod = c.Job(b, mi).Spec.Template.Spec
 	if len(pod.Volumes) != 3 || pod.Volumes[2].Secret.SecretName != b.Name {
 		t.Error("the credentials must come from the copy in the build namespace")

@@ -86,14 +86,18 @@ func main() {
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics server")
 	var buildConfig build.Config
-	var baseImage, insecureRegistries string
+	var osSources, insecureRegistries string
 	var maxAttempts int
 	flag.StringVar(&buildConfig.Namespace, "build-namespace", "imprint-builds",
 		"The namespace the privileged build Jobs run in.")
 	flag.StringVar(&buildConfig.BuilderImage, "builder-image", "",
 		"The image used by the build Jobs. It must come from the same release as the controller. Required.")
-	flag.StringVar(&baseImage, "centos-stream-10-image", build.DefaultCentOSStream10Image,
-		"The CentOS Stream 10 bootc image, by digest. Changing it only affects images not published yet.")
+	flag.StringVar(&buildConfig.DefaultBootcImage, "default-bootc-image", build.DefaultBootcImage,
+		"The bootc image, by digest, of the MachineImages without an operating system. Changing it only affects "+
+			"images not published yet.")
+	flag.StringVar(&osSources, "allowed-os-sources", build.DefaultOSSources,
+		"Comma-separated prefixes of the images and URLs that MachineImages can use as operating system, or * for "+
+			"any. Builds run their code with privileges, so end each one with a slash and only add trusted ones.")
 	flag.StringVar(&insecureRegistries, "insecure-registries", "",
 		"Comma-separated registries (host:port) to contact over plain HTTP. For testing only.")
 	flag.IntVar(&maxAttempts, "max-build-attempts", 3, "How many times a build is tried before giving up.")
@@ -109,9 +113,9 @@ func main() {
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
-	if buildConfig.BuilderImage == "" || !strings.Contains(baseImage, "@sha256:") ||
+	if buildConfig.BuilderImage == "" || !strings.Contains(buildConfig.DefaultBootcImage, "@sha256:") ||
 		maxAttempts < 1 || maxAttempts > 10 {
-		setupLog.Info("Invalid flags: --builder-image is required, --centos-stream-10-image must have " +
+		setupLog.Info("Invalid flags: --builder-image is required, --default-bootc-image must have " +
 			"a digest and --max-build-attempts must be between 1 and 10")
 		os.Exit(1)
 	}
@@ -121,7 +125,7 @@ func main() {
 		os.Exit(1)
 	}
 	buildConfig.RecipeHash = recipeHash
-	buildConfig.BaseImages = map[imprintv1.BaseOS]string{imprintv1.BaseOSCentOSStream10: baseImage}
+	buildConfig.OSSources = build.ParseList(osSources)
 	buildConfig.InsecureRegistries = build.ParseList(insecureRegistries)
 	buildConfig.MaxAttempts = int32(maxAttempts) //nolint:gosec // validated above
 

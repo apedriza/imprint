@@ -3,8 +3,9 @@ title: Local testing
 description: Run the e2e tests on your machine.
 ---
 
-There is an e2e test per distribution. Each one creates a Cluster with one control plane and one worker, checks
-that no Kubernetes image is downloaded at boot. The upstream one is also upgraded, but
+There are three e2e tests: `TestUpstream`, with CentOS Stream; `TestUbuntu`, with a cloud image; and `TestK0s`. Each
+one creates a Cluster with one control plane and one worker, and checks that no Kubernetes image is downloaded at
+boot. The first two also upgrade it, but
 [Cluster API blocks upgrades with k0s](../distributions/#upgrades-are-blocked). They need Linux with KVM, kind, kubectl and
 clusterctl, about 20 GB of memory and 30 GB of disk, and take about 20 minutes each.
 
@@ -34,10 +35,11 @@ week and when started by hand.
 | Variable | |
 |---|---|
 | `CONTAINER_TOOL`, `KIND_EXPERIMENTAL_PROVIDER` | Set both to `podman` to use it instead of Docker. |
-| `E2E_RUN` | `TestUpstream` or `TestK0s`, to run only one with `make test-e2e`. |
-| `E2E_VERSION`, `E2E_UPGRADE_VERSION` | Kubernetes versions for `TestUpstream`. |
+| `E2E_RUN` | `TestUpstream`, `TestUbuntu` or `TestK0s`, to run only one with `make test-e2e`. |
+| `E2E_VERSION`, `E2E_UPGRADE_VERSION` | Kubernetes versions for `TestUpstream` and `TestUbuntu`. |
 | `E2E_K0S_VERSION`, `E2E_K0S_UPGRADE_VERSION` | k0s versions for `TestK0s`. Without the second one, which is the default, it does not upgrade. |
-| `E2E_KEEP=1` | Keeps the Cluster after the test. Use it with `E2E_RUN`, because both tests use the same name. |
+| `E2E_KEEP=1` | Keeps the Cluster after the test. Use it with `E2E_RUN`, because all tests use the same name. |
+| `E2E_SETTINGS`, `E2E_OS_IMAGE` | Another [operating system](../operating-systems/): its settings, one per line, and part of the name that nodes report, such as `Fedora`. |
 | `E2E_CONFIG=config-apple-silicon` | Workarounds for Apple silicon, see below. |
 
 With Go 1.27 installed, run the linter as `GOTOOLCHAIN=go1.26.5 make lint`.

@@ -22,6 +22,8 @@ package e2e
 import (
 	"cmp"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
@@ -47,6 +49,10 @@ type distribution struct {
 	newVersion string
 	// labels of the Cluster.
 	labels string
+	// settings of the extension, besides the repository and the architecture.
+	settings string
+	// osImage is part of the name of the operating system.
+	osImage string
 	// registry of the images baked into the disk.
 	registry string
 	// upgradePulls are the images that may be downloaded during an upgrade: both versions of them run on
@@ -54,14 +60,47 @@ type distribution struct {
 	upgradePulls []string
 }
 
-func TestUpstream(t *testing.T) {
-	testCreateAndUpgrade(t, distribution{
+func upstream() distribution {
+	return distribution{
 		class: "imprint", controlPlane: "kubeadmcontrolplanes",
 		oldVersion: cmp.Or(os.Getenv("E2E_VERSION"), "v1.35.12"),
 		newVersion: cmp.Or(os.Getenv("E2E_UPGRADE_VERSION"), "v1.36.8"),
 		labels:     "cni: flannel", registry: "registry.k8s.io/",
+		osImage:      "CentOS Stream",
 		upgradePulls: []string{"registry.k8s.io/kube-proxy:", "registry.k8s.io/coredns/coredns:"},
-	})
+	}
+}
+
+func TestUpstream(t *testing.T) { testCreateAndUpgrade(t, upstream()) }
+
+// TestUbuntu is TestUpstream with a cloud image.
+func TestUbuntu(t *testing.T) {
+	d := upstream()
+	d.settings, d.osImage = ubuntuSettings(t), "Ubuntu 24.04"
+	testCreateAndUpgrade(t, d)
+}
+
+// ubuntuSettings returns the settings for the current release, because old ones are deleted.
+func ubuntuSettings(t *testing.T) string {
+	t.Helper()
+	const release = "https://cloud-images.ubuntu.com/releases/noble/release/"
+	file := "ubuntu-24.04-server-cloudimg-" + architecture + ".img"
+	resp, err := http.Get(release + "SHA256SUMS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	sums, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(sums)) {
+		if checksum, name, _ := strings.Cut(strings.TrimSpace(line), " *"); name == file {
+			return fmt.Sprintf("cloudImageURL: %s\n    cloudImageSHA256: %s", release+file, checksum)
+		}
+	}
+	t.Fatalf("%s is not in the checksums (%s)", file, resp.Status)
+	return ""
 }
 
 func TestK0s(t *testing.T) {
@@ -71,7 +110,7 @@ func TestK0s(t *testing.T) {
 		// Cluster API blocks this upgrade: https://github.com/kubernetes-sigs/cluster-api/issues/14086.
 		newVersion: os.Getenv("E2E_K0S_UPGRADE_VERSION"),
 		// k0s has its own network plugin.
-		registry: "quay.io/k0sproject/",
+		registry: "quay.io/k0sproject/", osImage: "CentOS Stream",
 		upgradePulls: []string{"quay.io/k0sproject/kube-proxy:", "quay.io/k0sproject/kube-router:",
 			"quay.io/k0sproject/cni-node:", "quay.io/k0sproject/coredns:", "quay.io/k0sproject/metrics-server:"},
 	})
@@ -102,6 +141,7 @@ spec:
   settings:
     repository: %s-registry:5000/node
     architecture: %s
+    %s
 `
 	cluster = `
 apiVersion: cluster.x-k8s.io/v1beta2
@@ -211,7 +251,7 @@ func publishedImage(t *testing.T, version string, blocked func() string) string 
 
 // checkMachines waits until there are only a control plane and a worker, Ready and at a version, and
 // checks that they boot the expected image without other downloads. It returns the UIDs of the Machines.
-func checkMachines(t *testing.T, version, image, registry string, allowedPulls ...string) []string {
+func checkMachines(t *testing.T, version, image string, d distribution, allowedPulls ...string) []string {
 	t.Helper()
 	kubeconfig := ""
 	eventually(t, machineTimeout, "two Ready nodes at "+version, func() string {
@@ -243,7 +283,14 @@ func checkMachines(t *testing.T, version, image, registry string, allowedPulls .
 	if images != image+"\n"+image {
 		t.Errorf("the machines use %q, want %s", images, image)
 	}
-	checkNoPulls(t, kubeconfig, registry, allowedPulls...)
+	systems := must(t)(workload(kubeconfig, "get", "nodes", "-o",
+		`jsonpath={range .items[*]}{.status.nodeInfo.osImage}{"\n"}{end}`))
+	if len(slices.DeleteFunc(strings.Split(systems, "\n"), func(system string) bool {
+		return strings.Contains(system, d.osImage)
+	})) != 0 {
+		t.Errorf("the nodes run %q, want %s", systems, d.osImage)
+	}
+	checkNoPulls(t, kubeconfig, d.registry, allowedPulls...)
 	return strings.Fields(must(t)(kubectl("get", "machines", "-o", "jsonpath={.items[*].metadata.uid}")))
 }
 
@@ -270,7 +317,10 @@ func checkNoPulls(t *testing.T, kubeconfig, registry string, allowed ...string) 
 }
 
 func testCreateAndUpgrade(t *testing.T, d distribution) {
-	must(t)(run(fmt.Sprintf(extensionConfig, kindCluster, architecture), "kubectl", "apply", "-f", "-"))
+	if settings := os.Getenv("E2E_SETTINGS"); settings != "" {
+		d.settings, d.osImage = strings.ReplaceAll(settings, "\n", "\n    "), os.Getenv("E2E_OS_IMAGE")
+	}
+	must(t)(run(fmt.Sprintf(extensionConfig, kindCluster, architecture, d.settings), "kubectl", "apply", "-f", "-"))
 	must(t)(kubectl("wait", "extensionconfig/imprint", "--for=condition=Discovered", "--timeout=2m"))
 	must(t)(kubectl("apply", "-k", configDir))
 	eventually(t, 2*time.Minute, "ClusterClass ready", func() string {
@@ -288,13 +338,17 @@ func testCreateAndUpgrade(t *testing.T, d distribution) {
 			if _, err := kubectl("delete", "cluster", "e2e", "--timeout=5m"); err != nil {
 				t.Error(err)
 			}
+			// The tests look for images by version, so the next one must not find these.
+			if _, err := kubectl("delete", "machineimages", "--all", "--timeout=2m"); err != nil {
+				t.Error(err)
+			}
 		})
 	}
 	oldImage := publishedImage(t, d.oldVersion, func() string {
 		out, err := kubectl("get", d.controlPlane+",machinedeployments,machines", "-o", "name")
 		return cmp.Or(out, errorText(err))
 	})
-	oldMachines := checkMachines(t, d.oldVersion, oldImage, d.registry)
+	oldMachines := checkMachines(t, d.oldVersion, oldImage, d)
 	if d.newVersion == "" {
 		t.Log("the upgrade is not tested")
 		return
@@ -313,7 +367,7 @@ func testCreateAndUpgrade(t *testing.T, d distribution) {
 	if newImage == oldImage {
 		t.Fatal("both versions have the same image")
 	}
-	newMachines := checkMachines(t, d.newVersion, newImage, d.registry, d.upgradePulls...)
+	newMachines := checkMachines(t, d.newVersion, newImage, d, d.upgradePulls...)
 	for _, uid := range newMachines {
 		if slices.Contains(oldMachines, uid) {
 			t.Errorf("Machine %s was not replaced", uid)

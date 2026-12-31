@@ -13,7 +13,7 @@ Cluster API ──hooks──▶ Runtime extension ──creates──▶ Machin
 
 Bootstrap, control plane and infrastructure providers are not modified.
 
-- **`MachineImage`** asks for an image: Kubernetes version and distribution, OS, architecture and repository. The
+- **`MachineImage`** asks for an image: Kubernetes version and distribution, architecture, OS and platform. The
   controller builds it in a Job, or reuses it if it is already in the registry, and reports it by digest.
   See [MachineImage](../machineimage/).
 - **The runtime extension** connects it to clusters that use a ClusterClass. See
@@ -25,8 +25,9 @@ Bootstrap, control plane and infrastructure providers are not modified.
 | `BeforeClusterUpgrade` | The same, for every version the upgrade goes through. |
 | `GeneratePatches` | Sets the image in each `KubevirtMachineTemplate`, for the version of its own control plane or MachineDeployment. It never waits. |
 
-The image is CentOS Stream 10 ([bootc](https://bootc-dev.github.io/bootc/)) with containerd, kubelet,
-kubeadm and kubectl, or with k0s, published as a KubeVirt containerDisk. The recipes are in [images/](https://github.com/apedriza/imprint/blob/main/images).
+The image has the operating system you choose, CentOS Stream 10 ([bootc](https://bootc-dev.github.io/bootc/)) by default, with
+containerd, kubelet, kubeadm and kubectl, or with k0s. It is published as a KubeVirt containerDisk. See
+[Operating systems](../operating-systems/). The recipes are in [images/](https://github.com/apedriza/imprint/blob/main/images).
 
 ## What happens in an upgrade
 

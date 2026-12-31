@@ -22,6 +22,9 @@ It needs CAPI 1.15 with the `RuntimeSDK` feature gate, and only works for Cluste
 Each `KubevirtMachineTemplate` needs exactly one `containerDisk` volume. Imprint replaces its image.
 Clusters whose ClusterClass does not have the patch are ignored.
 
+With the kubeadm control plane, also set `spec.controlPlane.deletion.nodeDeletionTimeoutSeconds: 120` as in the sample.
+With the default of 10 seconds, upgrades can leave the Node of the old control plane in the cluster, `NotReady`.
+
 ## Settings
 
 They go in the `ExtensionConfig`. The `settings` of the patch in a ClusterClass take precedence.
@@ -31,7 +34,8 @@ They go in the `ExtensionConfig`. The `settings` of the patch in a ClusterClass 
 | `repository` | Required | Where images are published, without tag. |
 | `distribution` | `upstream` | `upstream` or `k0s`. See [Kubernetes distributions](../distributions/). |
 | `architecture` | `amd64` | `amd64` or `arm64`. |
-| `baseOS` | `centos-stream-10` | |
+| `bootcImage` | CentOS Stream 10 | Operating system, as a bootc image by digest. See [Operating systems](../operating-systems/). |
+| `cloudImageURL`, `cloudImageSHA256` | None | Operating system, as a disk image and its checksum, instead of `bootcImage`. |
 | `credentialsSecret` | None | Secret with push access, in the namespace of each Cluster. Only used when a MachineImage is created; to change it later, edit the MachineImage. |
 
 **Changing the repository, architecture, distribution or OS of existing Clusters** makes them look for other

@@ -237,7 +237,7 @@ func (e *credentialsError) Error() string { return e.msg }
 
 func (r *MachineImageReconciler) credentials(ctx context.Context, mi *imprintv1.MachineImage,
 	b *build.Build) (authn.Authenticator, []byte, error) {
-	ref := mi.Spec.CredentialsSecretRef
+	ref := mi.Spec.Platform.KubeVirt.CredentialsSecretRef
 	if ref == nil {
 		return authn.Anonymous, nil, nil
 	}

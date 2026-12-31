@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -36,14 +37,24 @@ import (
 )
 
 const (
-	// DefaultCentOSStream10Image must match the default in the Containerfiles of images/centos-bootc*.
-	DefaultCentOSStream10Image = "quay.io/centos-bootc/centos-bootc@sha256:0df2ed8fd881b36b34f559c59eb5c4a51992f69b1ce05203307ce29ed1a76f87"
+	// DefaultBootcImage is CentOS Stream 10. It must match the default in the Containerfiles of images/bootc*.
+	DefaultBootcImage = "quay.io/centos-bootc/centos-bootc@sha256:0df2ed8fd881b36b34f559c59eb5c4a51992f69b1ce05203307ce29ed1a76f87"
 
 	// ServiceAccount runs the build pods. It has no API access.
 	ServiceAccount = "imprint-builder"
 
 	// OwnerAnnotation is the UID of the MachineImage that created a Job and provides its credentials.
 	OwnerAnnotation = "imprint.dev/machineimage-uid"
+
+	// DefaultOSSources are the repositories where the default system and the ones used in the tests are
+	// published by their own projects.
+	DefaultOSSources = "quay.io/centos-bootc/,quay.io/fedora/,https://cloud-images.ubuntu.com/"
+
+	// AnyOSSource allows every source.
+	AnyOSSource = "*"
+
+	// formatContainerDisk is part of the hash.
+	formatContainerDisk = "containerDisk"
 
 	hashLength      = 16
 	deadlineSeconds = 60 * 60
@@ -59,8 +70,11 @@ type Config struct {
 	BuilderImage string
 	// RecipeHash is the recipe in BuilderImage.
 	RecipeHash string
-	// BaseImages maps each supported OS to its bootc image, by digest.
-	BaseImages map[imprintv1.BaseOS]string
+	// DefaultBootcImage is the operating system of the MachineImages that do not choose one, by digest.
+	DefaultBootcImage string
+	// OSSources are the prefixes of the images and URLs that a MachineImage may choose, or AnyOSSource.
+	// Builds run code of the operating system with privileges.
+	OSSources []string
 	// InsecureRegistries are contacted over plain HTTP.
 	InsecureRegistries []string
 	// MaxAttempts is how many times a build is tried.
@@ -76,16 +90,20 @@ type Build struct {
 	// Tag the image is published as.
 	Tag name.Tag
 
-	spec      imprintv1.MachineImageSpec
-	baseImage string
-	insecure  bool
+	spec       imprintv1.MachineImageSpec
+	bootcImage string
+	cloudImage imprintv1.CloudImage
+	insecure   bool
 }
 
 // For returns the build a spec asks for. Errors are permanent.
 func (c *Config) For(spec imprintv1.MachineImageSpec) (*Build, error) {
-	baseImage, ok := c.BaseImages[spec.BaseOS]
-	if !ok {
-		return nil, fmt.Errorf("unsupported base OS %q", spec.BaseOS)
+	if spec.Platform.KubeVirt == nil {
+		return nil, errors.New("the platform is required")
+	}
+	bootcImage, cloudImage, err := c.operatingSystem(spec.OS)
+	if err != nil {
+		return nil, err
 	}
 	if spec.Distribution == "" {
 		spec.Distribution = imprintv1.DistributionUpstream
@@ -102,15 +120,18 @@ func (c *Config) For(spec imprintv1.MachineImageSpec) (*Build, error) {
 		BaseImage         string
 		KubernetesVersion string
 		Architecture      imprintv1.Architecture
-		Format            imprintv1.ImageFormat
+		Format            string
 		Distribution      imprintv1.Distribution `json:",omitempty"`
-	}{c.RecipeHash, baseImage, spec.KubernetesVersion, spec.Architecture, spec.Format, distribution})
+		// The checksum is enough: the same file can have several URLs.
+		CloudImage string `json:",omitempty"`
+	}{c.RecipeHash, bootcImage, spec.KubernetesVersion, spec.Architecture, formatContainerDisk, distribution,
+		cloudImage.SHA256})
 	if err != nil {
 		return nil, err
 	}
 	hash := sum(string(inputs))
 
-	repository, err := name.NewRepository(spec.Repository)
+	repository, err := name.NewRepository(spec.Platform.KubeVirt.Repository)
 	if err != nil {
 		return nil, fmt.Errorf("invalid repository: %w", err)
 	}
@@ -127,13 +148,38 @@ func (c *Config) For(spec imprintv1.MachineImageSpec) (*Build, error) {
 	}
 
 	return &Build{
-		Hash:      hash,
-		Name:      "imprint-" + sum(tag.Name())[:hashLength],
-		Tag:       tag,
-		spec:      spec,
-		baseImage: baseImage,
-		insecure:  insecure,
+		Hash:       hash,
+		Name:       "imprint-" + sum(tag.Name())[:hashLength],
+		Tag:        tag,
+		spec:       spec,
+		bootcImage: bootcImage,
+		cloudImage: cloudImage,
+		insecure:   insecure,
 	}, nil
+}
+
+// operatingSystem returns either a bootc image or a cloud image.
+func (c *Config) operatingSystem(os *imprintv1.OperatingSystem) (string, imprintv1.CloudImage, error) {
+	var bootc string
+	var cloud imprintv1.CloudImage
+	switch {
+	case os == nil:
+		return c.DefaultBootcImage, cloud, nil
+	case os.Bootc != nil:
+		bootc = os.Bootc.Image
+	case os.CloudImage != nil:
+		cloud = *os.CloudImage
+	default:
+		return "", cloud, errors.New("the os is empty")
+	}
+	source := bootc + cloud.URL
+	if source != c.DefaultBootcImage && !slices.ContainsFunc(c.OSSources, func(allowed string) bool {
+		return allowed == AnyOSSource || strings.HasPrefix(source, allowed)
+	}) {
+		return "", cloud, fmt.Errorf("the operator of Imprint does not allow operating systems from %s; "+
+			"see --allowed-os-sources", source)
+	}
+	return bootc, cloud, nil
 }
 
 func sum(s string) string {
@@ -154,7 +200,9 @@ func (c *Config) Job(b *Build, owner *imprintv1.MachineImage) *batchv1.Job {
 			{Name: "IMAGE", Value: b.Tag.Name()},
 			{Name: "DISTRIBUTION", Value: string(b.spec.Distribution)},
 			{Name: "KUBERNETES_VERSION", Value: b.spec.KubernetesVersion},
-			{Name: "BASE_IMAGE", Value: b.baseImage},
+			{Name: "BASE_IMAGE", Value: b.bootcImage},
+			{Name: "CLOUD_IMAGE_URL", Value: b.cloudImage.URL},
+			{Name: "CLOUD_IMAGE_SHA256", Value: b.cloudImage.SHA256},
 			{Name: "RECIPE_HASH", Value: c.RecipeHash},
 		},
 		Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
@@ -176,7 +224,7 @@ func (c *Config) Job(b *Build, owner *imprintv1.MachineImage) *batchv1.Job {
 		{Name: "containers", VolumeSource: emptyDir},
 		{Name: "work", VolumeSource: emptyDir},
 	}
-	if owner.Spec.CredentialsSecretRef != nil {
+	if platform := owner.Spec.Platform.KubeVirt; platform != nil && platform.CredentialsSecretRef != nil {
 		container.Env = append(container.Env,
 			corev1.EnvVar{Name: "REGISTRY_AUTH_FILE", Value: authDir + "/" + authFile})
 		container.VolumeMounts = append(container.VolumeMounts,

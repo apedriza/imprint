@@ -96,7 +96,7 @@ func run(m *testing.M) int {
 		Namespace:          buildNamespace,
 		BuilderImage:       "builder:test",
 		RecipeHash:         "recipe",
-		BaseImages:         map[imprintv1.BaseOS]string{imprintv1.BaseOSCentOSStream10: "base@sha256:1"},
+		DefaultBootcImage:  "base@sha256:1",
 		InsecureRegistries: []string{registryHost},
 		MaxAttempts:        3,
 	}
@@ -135,7 +135,9 @@ func newImage(t *testing.T) *imprintv1.MachineImage {
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "image"},
 		Spec: imprintv1.MachineImageSpec{
 			KubernetesVersion: testVersion,
-			Repository:        registryHost + "/" + ns,
+			Platform: imprintv1.Platform{KubeVirt: &imprintv1.KubeVirtPlatform{
+				Repository: registryHost + "/" + ns,
+			}},
 		},
 	}
 }
@@ -218,7 +220,7 @@ func push(t *testing.T, mi *imprintv1.MachineImage) string {
 		t.Fatal(err)
 	}
 	digest, _ := image.Digest()
-	return mi.Spec.Repository + "@" + digest.String()
+	return mi.Spec.Platform.KubeVirt.Repository + "@" + digest.String()
 }
 
 func failJob(t *testing.T, job *batchv1.Job, failed int32, final bool) {
@@ -241,8 +243,7 @@ func TestBuildAndPublish(t *testing.T) {
 	mi := newImage(t)
 	create(t, mi)
 	job := waitJob(t, mi)
-	if mi.Spec.Architecture != "amd64" || mi.Spec.Format != imprintv1.ImageFormatContainerDisk ||
-		mi.Spec.BaseOS != imprintv1.BaseOSCentOSStream10 {
+	if mi.Spec.Architecture != "amd64" || mi.Spec.Distribution != imprintv1.DistributionUpstream || mi.Spec.OS != nil {
 		t.Errorf("unexpected defaults: %+v", mi.Spec)
 	}
 
@@ -265,8 +266,7 @@ func TestBuildAndPublish(t *testing.T) {
 func TestReusesPublishedImage(t *testing.T) {
 	mi := newImage(t)
 	// Apply the API defaults, which are part of the hash.
-	mi.Spec.BaseOS, mi.Spec.Architecture = imprintv1.BaseOSCentOSStream10, "amd64"
-	mi.Spec.Format = imprintv1.ImageFormatContainerDisk
+	mi.Spec.Architecture = "amd64"
 	want := push(t, mi)
 	create(t, mi)
 	waitReason(t, mi, imprintv1.ReadyReasonImageAvailable)
@@ -337,7 +337,7 @@ func TestSharedBuild(t *testing.T) {
 	create(t, first)
 	job := waitJob(t, first)
 	second := newImage(t)
-	second.Spec.Repository = first.Spec.Repository
+	second.Spec.Platform = first.Spec.Platform
 	create(t, second)
 	if shared := waitJob(t, second); shared.UID != job.UID {
 		t.Fatal("the same image is being built twice")
@@ -389,7 +389,7 @@ func TestDeleteKeepsPublishedImage(t *testing.T) {
 
 func TestCredentials(t *testing.T) {
 	mi := newImage(t)
-	mi.Spec.CredentialsSecretRef = &imprintv1.SecretReference{Name: "creds"}
+	mi.Spec.Platform.KubeVirt.CredentialsSecretRef = &imprintv1.SecretReference{Name: "creds"}
 	create(t, mi)
 	if c := waitReason(t, mi, imprintv1.ReadyReasonInvalidCredentials); !strings.Contains(c.Message, "creds") {
 		t.Errorf("unexpected message %q", c.Message)
@@ -434,9 +434,24 @@ func TestRegistryError(t *testing.T) {
 
 func TestInvalidRepository(t *testing.T) {
 	mi := newImage(t)
-	mi.Spec.Repository += ":tag"
+	mi.Spec.Platform.KubeVirt.Repository += ":tag"
 	create(t, mi)
 	waitReason(t, mi, imprintv1.ReadyReasonInvalidSpec)
+}
+
+func TestOperatingSystemNotAllowed(t *testing.T) {
+	mi := newImage(t)
+	mi.Spec.OS = bootcOS("example.com/os")
+	create(t, mi)
+	if c := waitReason(t, mi, imprintv1.ReadyReasonInvalidSpec); !strings.Contains(c.Message, "--allowed-os-sources") {
+		t.Errorf("unexpected message %q", c.Message)
+	}
+}
+
+func bootcOS(repository string) *imprintv1.OperatingSystem {
+	return &imprintv1.OperatingSystem{Bootc: &imprintv1.BootcImage{
+		Image: repository + "@sha256:" + strings.Repeat("a", 64),
+	}}
 }
 
 func TestValidation(t *testing.T) {
@@ -447,7 +462,8 @@ func TestValidation(t *testing.T) {
 		"kubernetesVersion": func(s *imprintv1.MachineImageSpec) { s.KubernetesVersion = "v1.36.9" },
 		"distribution":      func(s *imprintv1.MachineImageSpec) { s.Distribution = imprintv1.DistributionK0s },
 		"architecture":      func(s *imprintv1.MachineImageSpec) { s.Architecture = "arm64" },
-		"repository":        func(s *imprintv1.MachineImageSpec) { s.Repository = "example.com/other" },
+		"os":                func(s *imprintv1.MachineImageSpec) { s.OS = bootcOS("example.com/os") },
+		"repository":        func(s *imprintv1.MachineImageSpec) { s.Platform.KubeVirt.Repository = "example.com/other" },
 	} {
 		changed := mi.DeepCopy()
 		change(&changed.Spec)
@@ -455,9 +471,51 @@ func TestValidation(t *testing.T) {
 			t.Errorf("%s: got %v, want an immutability error", name, err)
 		}
 	}
-	mi.Spec.CredentialsSecretRef = &imprintv1.SecretReference{Name: "rotated"}
+	mi.Spec.Platform.KubeVirt.CredentialsSecretRef = &imprintv1.SecretReference{Name: "rotated"}
 	if err := k8s.Update(ctx, mi); err != nil {
 		t.Errorf("the credentials must be mutable: %v", err)
+	}
+
+	withOS := newImage(t)
+	withOS.Spec.OS = bootcOS("example.com/os")
+	create(t, withOS)
+	for name, system := range map[string]*imprintv1.OperatingSystem{"removed": nil, "changed": bootcOS("example.com/other")} {
+		eventually(t, "the os to be immutable", func() error {
+			if err := k8s.Get(ctx, client.ObjectKeyFromObject(withOS), withOS); err != nil {
+				return err
+			}
+			changed := withOS.DeepCopy()
+			changed.Spec.OS = system
+			if err := k8s.Update(ctx, changed); !strings.Contains(fmt.Sprint(err), "os is immutable") {
+				return fmt.Errorf("%s: got %w", name, err)
+			}
+			return nil
+		})
+	}
+
+	checksum := strings.Repeat("a", 64)
+	for name, change := range map[string]func(*imprintv1.MachineImageSpec){
+		"no platform": func(s *imprintv1.MachineImageSpec) { s.Platform.KubeVirt = nil },
+		"empty os":    func(s *imprintv1.MachineImageSpec) { s.OS = &imprintv1.OperatingSystem{} },
+		"two systems": func(s *imprintv1.MachineImageSpec) {
+			s.OS = bootcOS("example.com/os")
+			s.OS.CloudImage = &imprintv1.CloudImage{URL: "https://example.com/os.img", SHA256: checksum}
+		},
+		"bootc image by tag": func(s *imprintv1.MachineImageSpec) {
+			s.OS = &imprintv1.OperatingSystem{Bootc: &imprintv1.BootcImage{Image: "example.com/os:latest"}}
+		},
+		"cloud image without checksum": func(s *imprintv1.MachineImageSpec) {
+			s.OS = &imprintv1.OperatingSystem{CloudImage: &imprintv1.CloudImage{URL: "https://example.com/os.img"}}
+		},
+		"cloud image from a file": func(s *imprintv1.MachineImageSpec) {
+			s.OS = &imprintv1.OperatingSystem{CloudImage: &imprintv1.CloudImage{URL: "file:///etc/passwd", SHA256: checksum}}
+		},
+	} {
+		invalid := newImage(t)
+		change(&invalid.Spec)
+		if err := k8s.Create(ctx, invalid); !apierrors.IsInvalid(err) {
+			t.Errorf("%s: got %v, want a validation error", name, err)
+		}
 	}
 
 	for _, version := range []string{"1.36.8", "v1.36", "v1.36.8; rm -rf /", ""} {

@@ -19,6 +19,7 @@ package images
 import (
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -40,7 +41,7 @@ func TestRecipeHashMatchesBuildScript(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	for _, d := range []string{"centos-bootc", "centos-bootc-k0s", "builder"} {
+	for _, d := range []string{"bootc", "bootc-k0s", "cloud-image", "builder"} {
 		if err := os.CopyFS(dir+"/"+d, os.DirFS(d)); err != nil {
 			t.Fatal(err)
 		}
@@ -61,13 +62,32 @@ func TestRecipeHashMatchesBuildScript(t *testing.T) {
 }
 
 func TestDefaultBaseImageMatchesContainerfile(t *testing.T) {
-	for _, path := range []string{"centos-bootc/Containerfile", "centos-bootc-k0s/Containerfile"} {
+	for _, path := range []string{"bootc/Containerfile", "bootc-k0s/Containerfile"} {
 		content, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(content), "ARG BASE_IMAGE="+build.DefaultCentOSStream10Image+"\n") {
-			t.Errorf("%s and build.DefaultCentOSStream10Image use different base images", path)
+		if !strings.Contains(string(content), "ARG BASE_IMAGE="+build.DefaultBootcImage+"\n") {
+			t.Errorf("%s and build.DefaultBootcImage use different base images", path)
 		}
+	}
+}
+
+func TestRecipesInstallTheSameContainerd(t *testing.T) {
+	const version = `CONTAINERD_VERSION=([0-9.]+)`
+	found := map[string]string{}
+	for _, path := range []string{"bootc/Containerfile", "cloud-image/build.sh"} {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		match := regexp.MustCompile(version).FindSubmatch(content)
+		if match == nil {
+			t.Fatalf("%s does not set CONTAINERD_VERSION", path)
+		}
+		found[string(match[1])] = path
+	}
+	if len(found) != 1 {
+		t.Errorf("the recipes install different versions of containerd: %v", found)
 	}
 }

@@ -19,6 +19,10 @@ spec:
         apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
         kind: KubevirtMachineTemplate
         name: imprint-control-plane
+    deletion:
+      # With the default, 10 seconds, the Node of a replaced machine can stay in the cluster: its API server
+      # still gets the request to delete it while it shuts down.
+      nodeDeletionTimeoutSeconds: 120
   workers:
     machineDeployments:
     - class: default
