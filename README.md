@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/src/assets/logo.webp" alt="Imprint logo" width="240">
+</p>
+
 # Imprint
 
 Imprint builds OS images with Kubernetes preinstalled for [Cluster API](https://cluster-api.sigs.k8s.io)
