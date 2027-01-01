@@ -8,7 +8,8 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'Imprint',
-      logo: { src: './src/assets/logo.webp', alt: '' },
+      logo: { src: './src/assets/logo.webp', alt: '', replacesTitle: true },
+      favicon: '/favicon.png',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/apedriza/imprint' }],
       editLink: { baseUrl: 'https://github.com/apedriza/imprint/edit/main/docs/' },
       sidebar: [
