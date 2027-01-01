@@ -13,7 +13,8 @@ make tilt-up
 It creates the kind cluster `imprint-dev` if it does not exist, and deploys cert-manager, a registry and Imprint there. Set
 `TILT_CLUSTER` to use another name. Like any new kind cluster, it becomes the current context of kubectl.
 
-Changes in the API types and RBAC markers also update the generated files in the repository.
+Changes in the API types and RBAC markers also update the generated files in the repository, except the
+[API reference](../api-reference/). After changing the API types, update it with `make api-docs`.
 
 The cluster does not have Cluster API or KubeVirt, so the environment is for standalone use, with MachineImages. To create real
 Clusters, see [Local testing](../local-testing/).

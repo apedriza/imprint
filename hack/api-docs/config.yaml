@@ -1,0 +1,8 @@
+# Configuration of crd-ref-docs, for "make api-docs".
+processor:
+  ignoreTypes:
+  - MachineImageList$
+  ignoreFields:
+  - TypeMeta$
+render:
+  kubernetesVersion: "1.37"

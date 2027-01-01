@@ -33,7 +33,7 @@ spec:
 
 Without `os`, it has CentOS Stream 10. See [Operating systems](../operating-systems/) and
 [Kubernetes distributions](../distributions/). Everything except the credentials is immutable: for another version,
-create another MachineImage.
+create another MachineImage. All the fields are in the [API reference](../api-reference/).
 
 ```bash
 kubectl wait machineimage node-v1.36.8 --for=condition=Ready --timeout=1h

@@ -76,8 +76,8 @@ spec:
               distribution:
                 default: upstream
                 description: |-
-                  distribution is the Kubernetes distribution to install. It must be the one that the bootstrap and
-                  control plane providers of the machines use.
+                  distribution is the Kubernetes distribution to install. With Cluster API, it must be the one that the
+                  bootstrap and control plane providers of the machines use.
                 enum:
                 - upstream
                 - k0s

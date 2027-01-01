@@ -15,6 +15,7 @@ export default defineConfig({
       sidebar: [
         { label: 'Start here', items: ['quickstart', 'how-it-works', 'limitations'] },
         { label: 'Guides', items: ['machineimage', 'distributions', 'operating-systems', 'cluster-api'] },
+        { label: 'Reference', items: ['api-reference'] },
         { label: 'Development', items: ['development', 'local-testing'] },
       ],
     }),

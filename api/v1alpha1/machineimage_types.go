@@ -72,8 +72,8 @@ type MachineImageSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="kubernetesVersion is immutable"
 	KubernetesVersion string `json:"kubernetesVersion"`
 
-	// distribution is the Kubernetes distribution to install. It must be the one that the bootstrap and
-	// control plane providers of the machines use.
+	// distribution is the Kubernetes distribution to install. With Cluster API, it must be the one that the
+	// bootstrap and control plane providers of the machines use.
 	// +optional
 	// +kubebuilder:default=upstream
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="distribution is immutable"
