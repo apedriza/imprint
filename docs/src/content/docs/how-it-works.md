@@ -1,23 +1,39 @@
 ---
 title: How it works
-description: The parts of Imprint and what happens when a cluster is created or upgraded.
+description: The parts of Imprint, on its own and with Cluster API.
 ---
 
+Imprint is a controller that builds images, and an optional extension that connects it to Cluster API:
+
 ```text
-Cluster API ──hooks──▶ Runtime extension ──creates──▶ MachineImage
-     │                                                     │
-     │ templates with the image                   Controller watches
-     ▼                                                     ▼
-   CAPK ──VM boots from──▶ OCI registry ◀──pushes── Build Job
+You ───────────────────creates──────────────────▶ MachineImage
+                                                    ▲      ▲
+Cluster API ──hooks──▶ Runtime extension ──creates──┘      │ watches
+(optional)             (optional)                          │
+                                                       Controller ──creates──▶ Build Job ──pushes──▶ OCI registry
 ```
 
-Bootstrap, control plane and infrastructure providers are not modified.
-
 - **`MachineImage`** asks for an image: Kubernetes version and distribution, architecture, OS and platform. The
-  controller builds it in a Job, or reuses it if it is already in the registry, and reports it by digest.
-  See [MachineImage](../machineimage/).
-- **The runtime extension** connects it to clusters that use a ClusterClass. See
-  [Cluster API integration](../cluster-api/).
+  controller builds it in a Job, or reuses it if it is already in the registry, and reports it by digest. It does
+  not need Cluster API. See [MachineImage](../machineimage/).
+- **The runtime extension** is a webhook server in the same manager. It creates the MachineImages for clusters that
+  use a ClusterClass. See [Cluster API integration](../cluster-api/).
+
+The image has the operating system you choose, CentOS Stream 10 ([bootc](https://bootc-dev.github.io/bootc/)) by default, with
+containerd, kubelet, kubeadm and kubectl, or with k0s. It is published as a KubeVirt containerDisk. See
+[Operating systems](../operating-systems/). The recipes are in [images/](https://github.com/apedriza/imprint/blob/main/images).
+
+## Standalone
+
+1. You create a MachineImage.
+2. The controller builds the image in a Job and publishes it.
+3. `status.image` has the image by digest, and you [use it in your machines](../machineimage/#use-the-image).
+
+To change the version of Kubernetes, create another MachineImage and replace the machines yourself.
+
+## With Cluster API
+
+CAPI calls these hooks of the extension. Bootstrap, control plane and infrastructure providers are not modified.
 
 | Hook | What Imprint does |
 |---|---|
@@ -25,11 +41,7 @@ Bootstrap, control plane and infrastructure providers are not modified.
 | `BeforeClusterUpgrade` | The same, for every version the upgrade goes through. |
 | `GeneratePatches` | Sets the image in each `KubevirtMachineTemplate`, for the version of its own control plane or MachineDeployment. It never waits. |
 
-The image has the operating system you choose, CentOS Stream 10 ([bootc](https://bootc-dev.github.io/bootc/)) by default, with
-containerd, kubelet, kubeadm and kubectl, or with k0s. It is published as a KubeVirt containerDisk. See
-[Operating systems](../operating-systems/). The recipes are in [images/](https://github.com/apedriza/imprint/blob/main/images).
-
-## What happens in an upgrade
+In an upgrade:
 
 1. You change `spec.topology.version` of the Cluster.
 2. CAPI calls `BeforeClusterUpgrade`. Imprint creates the MachineImage for the new version and asks CAPI to wait.

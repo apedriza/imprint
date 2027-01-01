@@ -1,10 +1,71 @@
 ---
 title: MachineImage
-description: How Imprint builds a node image, and what each condition means.
+description: Build a node image, use it, and what each condition means.
 ---
 
 A `MachineImage` asks Imprint for an OS image with Kubernetes preinstalled.
-See [the sample](https://github.com/apedriza/imprint/blob/main/config/samples/v1alpha1_machineimage.yaml).
+You can create it yourself, without Cluster API. With the [Cluster API integration](../cluster-api/), Imprint creates
+the ones each Cluster needs.
+
+## Build an image
+
+If the registry needs credentials, create a Secret with push access in the namespace of the MachineImage:
+
+```bash
+kubectl create secret docker-registry registry-credentials --docker-server=<registry> --docker-username=<user> --docker-password=<password>
+```
+
+```yaml
+apiVersion: imprint.dev/v1alpha1
+kind: MachineImage
+metadata:
+  name: node-v1.36.8
+spec:
+  kubernetesVersion: v1.36.8
+  distribution: upstream # or k0s, with a version such as v1.36.8+k0s.0
+  architecture: amd64 # or arm64
+  platform:
+    kubevirt:
+      repository: registry.example.com/images/node
+      credentialsSecretRef: # only if the registry needs it
+        name: registry-credentials
+```
+
+Without `os`, it has CentOS Stream 10. See [Operating systems](../operating-systems/) and
+[Kubernetes distributions](../distributions/). Everything except the credentials is immutable: for another version,
+create another MachineImage.
+
+```bash
+kubectl wait machineimage node-v1.36.8 --for=condition=Ready --timeout=1h
+```
+
+## Use the image
+
+`status.image` has the published image, by digest:
+
+```bash
+kubectl get machineimage node-v1.36.8 -o jsonpath='{.status.image}'
+```
+
+It is a KubeVirt containerDisk, so it can be the root disk of any VirtualMachine, also in another cluster. Kubernetes is
+installed but not configured: create or join the cluster at boot, for example with cloud-init. These are the volumes of
+a VirtualMachine that starts a new cluster with kubeadm:
+
+```yaml
+volumes:
+- name: root
+  containerDisk:
+    image: <status.image>
+    # imagePullSecret: <Secret>, for a private registry
+- name: cloudinit
+  cloudInitNoCloud:
+    userData: |
+      #cloud-config
+      runcmd:
+      - kubeadm init --kubernetes-version v1.36.8
+```
+
+Cluster API without a ClusterClass can also use it: set it in the `containerDisk` of your `KubevirtMachineTemplate`.
 
 ## How a build works
 
@@ -34,10 +95,10 @@ See [the sample](https://github.com/apedriza/imprint/blob/main/config/samples/v1
 
 The spec changed: `repository` and `credentialsSecretRef` are now in `platform.kubevirt`, `format` is gone, and `os`
 replaces `baseOS`. Before upgrading Imprint, save your MachineImages and delete them; then create them again with the
-same names and the new spec. The settings of the `ExtensionConfig` do not change, except `baseOS`.
+same names and the new spec. With Cluster API, the settings of the `ExtensionConfig` do not change, except `baseOS`.
 
-This version also has a new recipe, so those images are built again, and **the machines of existing Clusters are
-replaced**.
+This version also has a new recipe, so those images are built again, and **the machines of existing Cluster API
+Clusters are replaced**.
 
 ## Deleting
 

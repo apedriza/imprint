@@ -3,8 +3,13 @@ title: Cluster API integration
 description: Set up the runtime extension and use it with a ClusterClass.
 ---
 
-Imprint is a CAPI [runtime extension](https://cluster-api.sigs.k8s.io/tasks/experimental-features/runtime-sdk/).
-It needs CAPI 1.15 with the `RuntimeSDK` feature gate, and only works for Clusters with a ClusterClass.
+This integration is optional: to only build images, create a [MachineImage](../machineimage/) yourself.
+
+Imprint includes a CAPI [runtime extension](https://cluster-api.sigs.k8s.io/tasks/experimental-features/runtime-sdk/),
+a webhook server that creates the MachineImages each Cluster needs and sets the images in its machines. It needs CAPI 1.15 with the `RuntimeSDK` feature gate, and only works for Clusters with a ClusterClass.
+
+The manager serves it when `--extension-cert-dir` is set, as in the manifests of `make deploy`. CAPI does not call it until
+you register it.
 
 ## Setup
 

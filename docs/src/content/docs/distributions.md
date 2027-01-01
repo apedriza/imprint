@@ -3,18 +3,19 @@ title: Kubernetes distributions
 description: Use images with upstream Kubernetes or with k0s.
 ---
 
-The distribution of an image must be the one that the bootstrap and control plane providers of the machines
-expect.
+Choose what the image has installed. With Cluster API, it must be what the bootstrap and control plane providers of the
+machines expect.
 
-| `distribution` | In the image | Providers | Versions |
+| `distribution` | In the image | Cluster API providers | Versions |
 |---|---|---|---|
 | `upstream` (default) | containerd, kubelet, kubeadm and kubectl from the Kubernetes project | [kubeadm](https://cluster-api.sigs.k8s.io/reference/providers) | `v1.36.8` |
 | `k0s` | The k0s binary, which includes the rest | [k0smotron](https://docs.k0smotron.io) | `v1.36.8+k0s.0` |
 
 Both include the container images that Kubernetes needs. Choose one in the
-[settings](../cluster-api/#settings) of the ClusterClass patch, or in the spec of a MachineImage.
+spec of a [MachineImage](../machineimage/#build-an-image) or, with Cluster API, in the
+[settings](../cluster-api/#settings) of the ClusterClass patch.
 
-## k0s
+## k0s with Cluster API
 
 :::caution[Upgrades are blocked]
 Creating clusters works, but with a ClusterClass Cluster API 1.14 and later does not upgrade them. See

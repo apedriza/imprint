@@ -14,7 +14,7 @@ export default defineConfig({
       editLink: { baseUrl: 'https://github.com/apedriza/imprint/edit/main/docs/' },
       sidebar: [
         { label: 'Start here', items: ['quickstart', 'how-it-works', 'limitations'] },
-        { label: 'Guides', items: ['cluster-api', 'distributions', 'operating-systems', 'machineimage'] },
+        { label: 'Guides', items: ['machineimage', 'distributions', 'operating-systems', 'cluster-api'] },
         { label: 'Development', items: ['development', 'local-testing'] },
       ],
     }),

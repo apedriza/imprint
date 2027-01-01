@@ -15,7 +15,7 @@ It creates the kind cluster `imprint-dev` if it does not exist, and deploys cert
 
 Changes in the API types and RBAC markers also update the generated files in the repository.
 
-The cluster does not have Cluster API or KubeVirt, so the environment is for working on MachineImages. To create real
+The cluster does not have Cluster API or KubeVirt, so the environment is for standalone use, with MachineImages. To create real
 Clusters, see [Local testing](../local-testing/).
 
 ## Building an image

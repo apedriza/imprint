@@ -20,29 +20,6 @@ place. That is why the automatic updates of apt and snap are turned off in cloud
 
 Being in a supported family does not mean that a system was tested. Try it in a test cluster first.
 
-## In a ClusterClass
-
-With the [settings](../cluster-api/#settings) of the extension or of the patch. For Ubuntu:
-
-```yaml
-settings:
-  repository: registry.example.com/images/node
-  architecture: amd64
-  cloudImageURL: https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
-  cloudImageSHA256: ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2
-```
-
-For a bootc image, by digest:
-
-```yaml
-settings:
-  repository: registry.example.com/images/node
-  bootcImage: quay.io/fedora/fedora-bootc@sha256:<digest>
-```
-
-Changing the system of existing Clusters replaces their machines. Create the new MachineImages first, as explained in
-[Settings](../cluster-api/#settings).
-
 ## In a MachineImage
 
 ```yaml
@@ -62,6 +39,29 @@ spec:
   releases after some months. Keep a copy of the ones you use on your own server: the checksum, not the URL, is
   what identifies the system.
 - **Cloud images are for one architecture**, which must be the one of the MachineImage.
+
+## With Cluster API
+
+Use the [settings](../cluster-api/#settings) of the extension or of the patch, with the same rules. For Ubuntu:
+
+```yaml
+settings:
+  repository: registry.example.com/images/node
+  architecture: amd64
+  cloudImageURL: https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
+  cloudImageSHA256: ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2
+```
+
+For a bootc image, by digest:
+
+```yaml
+settings:
+  repository: registry.example.com/images/node
+  bootcImage: quay.io/fedora/fedora-bootc@sha256:<digest>
+```
+
+Changing the system of existing Clusters replaces their machines. Create the new MachineImages first, as explained in
+[Settings](../cluster-api/#settings).
 
 ## Allowed sources
 
