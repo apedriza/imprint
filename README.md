@@ -121,6 +121,9 @@ kubectl patch cluster demo --type merge -p '{"spec":{"topology":{"version":"v1.3
 make test lint
 ```
 
+`make tilt-up` runs the manager in a kind cluster and updates it when the code changes. Add `DEBUG=true` to attach a
+debugger. See [development environment](docs/src/content/docs/development.md).
+
 `make test-e2e` creates real clusters, and upgrades the ones without k0s, in the environment made by
 [hack/e2e-up.sh](hack/e2e-up.sh), which needs Linux with KVM. See [local testing](docs/src/content/docs/local-testing.md).
 

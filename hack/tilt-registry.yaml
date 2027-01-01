@@ -1,0 +1,44 @@
+# Registry of the Tilt environment. Images are lost when its pod is replaced.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registry
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: registry
+  template:
+    metadata:
+      labels:
+        app: registry
+    spec:
+      enableServiceLinks: false
+      containers:
+      - name: registry
+        image: docker.io/library/registry:3
+        env:
+        # By default it logs every request and its traces.
+        - name: OTEL_TRACES_EXPORTER
+          value: none
+        - name: REGISTRY_LOG_LEVEL
+          value: warn
+        - name: REGISTRY_LOG_ACCESSLOG_DISABLED
+          value: "true"
+        ports:
+        - containerPort: 5000
+        readinessProbe:
+          httpGet:
+            path: /v2/
+            port: 5000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry
+  namespace: default
+spec:
+  selector:
+    app: registry
+  ports:
+  - port: 5000

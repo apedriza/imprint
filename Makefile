@@ -70,6 +70,12 @@ E2E_RUN ?= .
 test-e2e: ## Create real Clusters, and upgrade the ones without k0s, in the environment made by hack/e2e-up.sh. Set E2E_RUN=TestUpstream, TestUbuntu or TestK0s for only one.
 	go test -tags e2e ./test/e2e -v -count=1 -timeout 2h -run "$(E2E_RUN)"
 
+TILT_CLUSTER ?= imprint-dev
+.PHONY: tilt-up
+tilt-up: ## Run the manager in a kind cluster, and update it when the code changes. Set DEBUG=true to attach a debugger to port 30000.
+	@"$(KIND)" get clusters 2>/dev/null | grep -qx "$(TILT_CLUSTER)" || "$(KIND)" create cluster --name "$(TILT_CLUSTER)"
+	tilt up --context "kind-$(TILT_CLUSTER)" $(if $(filter true 1,$(DEBUG)),-- --debug)
+
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
 	"$(GOLANGCI_LINT)" run

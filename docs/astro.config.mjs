@@ -13,7 +13,7 @@ export default defineConfig({
       sidebar: [
         { label: 'Start here', items: ['quickstart', 'how-it-works', 'limitations'] },
         { label: 'Guides', items: ['cluster-api', 'distributions', 'operating-systems', 'machineimage'] },
-        { label: 'Development', items: ['local-testing'] },
+        { label: 'Development', items: ['development', 'local-testing'] },
       ],
     }),
   ],
