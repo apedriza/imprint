@@ -17,8 +17,11 @@ limitations under the License.
 package build
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
 
 	imprintv1 "github.com/apedriza/imprint/api/v1alpha1"
 )
@@ -88,7 +91,7 @@ func TestHashCoversEveryInput(t *testing.T) {
 	} {
 		c, s := testConfig(), testSpec()
 		change(&c, &s)
-		if got := mustFor(t, c, s); got.Hash == base.Hash || got.Name == base.Name || got.Tag == base.Tag {
+		if got := mustFor(t, c, s); got.Hash == base.Hash || got.Name == base.Name || got.Destination.Name() == base.Destination.Name() {
 			t.Errorf("changing the %s does not change the build", name)
 		}
 	}
@@ -173,8 +176,8 @@ func TestDistribution(t *testing.T) {
 	k0s := testSpec()
 	k0s.Distribution, k0s.KubernetesVersion = imprintv1.DistributionK0s, "v1.36.8+k0s.0"
 	b := mustFor(t, c, k0s)
-	if !strings.HasPrefix(b.Tag.TagStr(), "v1.36.8-k0s.0-amd64-") || distribution(b) != "k0s" {
-		t.Errorf("unexpected tag %s for distribution %q", b.Tag.TagStr(), distribution(b))
+	if !strings.HasPrefix(b.Destination.Name(), testRepository+":v1.36.8-k0s.0-amd64-") || distribution(b) != "k0s" {
+		t.Errorf("unexpected destination %s for distribution %q", b.Destination.Name(), distribution(b))
 	}
 }
 
@@ -196,12 +199,18 @@ func TestForRejects(t *testing.T) {
 
 func TestInsecureRegistry(t *testing.T) {
 	c := testConfig()
-	if got := mustFor(t, c, testSpec()).Tag.Scheme(); got != "https" {
-		t.Errorf("scheme = %s, want https", got)
+	insecure := func() bool {
+		job := c.Job(mustFor(t, c, testSpec()), &imprintv1.MachineImage{Spec: testSpec()})
+		return slices.ContainsFunc(job.Spec.Template.Spec.Containers[0].Env, func(e corev1.EnvVar) bool {
+			return e.Name == "REGISTRY_INSECURE" && e.Value == "true"
+		})
+	}
+	if insecure() {
+		t.Error("registries must use HTTPS by default")
 	}
 	c.InsecureRegistries = []string{"registry.example.com"}
-	if got := mustFor(t, c, testSpec()).Tag.Scheme(); got != "http" {
-		t.Errorf("scheme = %s, want http", got)
+	if !insecure() {
+		t.Error("the flag for insecure registries does not reach the build")
 	}
 }
 
@@ -235,7 +244,7 @@ func TestJob(t *testing.T) {
 	}
 
 	mi.Spec.Platform.KubeVirt.CredentialsSecretRef = &imprintv1.SecretReference{Name: "creds"}
-	pod = c.Job(b, mi).Spec.Template.Spec
+	pod = c.Job(mustFor(t, c, mi.Spec), mi).Spec.Template.Spec
 	if len(pod.Volumes) != 3 || pod.Volumes[2].Secret.SecretName != b.Name {
 		t.Error("the credentials must come from the copy in the build namespace")
 	}

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package build turns a MachineImage into a tag and the Job that builds it.
+// Package build turns a MachineImage into a destination and the Job that builds it.
 package build
 
 import (
@@ -26,7 +26,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/name"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -34,6 +33,8 @@ import (
 	"k8s.io/utils/ptr"
 
 	imprintv1 "github.com/apedriza/imprint/api/v1alpha1"
+	"github.com/apedriza/imprint/internal/platform"
+	"github.com/apedriza/imprint/internal/platform/kubevirt"
 )
 
 const (
@@ -53,13 +54,8 @@ const (
 	// AnyOSSource allows every source.
 	AnyOSSource = "*"
 
-	// formatContainerDisk is part of the hash.
-	formatContainerDisk = "containerDisk"
-
 	hashLength      = 16
 	deadlineSeconds = 60 * 60
-	authDir         = "/run/imprint/auth"
-	authFile        = "config.json"
 )
 
 // Config is the part of a build that the operator of Imprint decides.
@@ -81,25 +77,25 @@ type Config struct {
 	MaxAttempts int32
 }
 
-// Build is a unique combination of inputs and repository.
+// Build is a unique combination of inputs and destination.
 type Build struct {
-	// Hash identifies the inputs. It does not depend on the MachineImage or the repository.
+	// Hash identifies the inputs. It does not depend on the MachineImage or the destination.
 	Hash string
-	// Name of the Job. MachineImages with the same inputs and repository share it.
+	// Name of the Job. MachineImages with the same inputs and destination share it.
 	Name string
-	// Tag the image is published as.
-	Tag name.Tag
+	// Destination the image is published to.
+	Destination platform.Destination
 
 	spec       imprintv1.MachineImageSpec
 	bootcImage string
 	cloudImage imprintv1.CloudImage
-	insecure   bool
 }
 
 // For returns the build a spec asks for. Errors are permanent.
 func (c *Config) For(spec imprintv1.MachineImageSpec) (*Build, error) {
-	if spec.Platform.KubeVirt == nil {
-		return nil, errors.New("the platform is required")
+	target, err := c.platform(spec.Platform)
+	if err != nil {
+		return nil, err
 	}
 	bootcImage, cloudImage, err := c.operatingSystem(spec.OS)
 	if err != nil {
@@ -124,38 +120,40 @@ func (c *Config) For(spec imprintv1.MachineImageSpec) (*Build, error) {
 		Distribution      imprintv1.Distribution `json:",omitempty"`
 		// The checksum is enough: the same file can have several URLs.
 		CloudImage string `json:",omitempty"`
-	}{c.RecipeHash, bootcImage, spec.KubernetesVersion, spec.Architecture, formatContainerDisk, distribution,
+	}{c.RecipeHash, bootcImage, spec.KubernetesVersion, spec.Architecture, target.Format(), distribution,
 		cloudImage.SHA256})
 	if err != nil {
 		return nil, err
 	}
 	hash := sum(string(inputs))
 
-	repository, err := name.NewRepository(spec.Platform.KubeVirt.Repository)
+	destination, err := target.Destination(platform.Image{
+		Hash:              hash,
+		KubernetesVersion: spec.KubernetesVersion,
+		Architecture:      string(spec.Architecture),
+	})
 	if err != nil {
-		return nil, fmt.Errorf("invalid repository: %w", err)
-	}
-	insecure := slices.Contains(c.InsecureRegistries, repository.RegistryStr())
-	var opts []name.Option
-	if insecure {
-		opts = append(opts, name.Insecure)
-	}
-	// Tags cannot have the "+" of versions such as v1.36.8+k0s.0.
-	tag, err := name.NewTag(fmt.Sprintf("%s:%s-%s-%s", repository.Name(),
-		strings.ReplaceAll(spec.KubernetesVersion, "+", "-"), spec.Architecture, hash[:hashLength]), opts...)
-	if err != nil {
-		return nil, fmt.Errorf("invalid repository: %w", err)
+		return nil, err
 	}
 
 	return &Build{
-		Hash:       hash,
-		Name:       "imprint-" + sum(tag.Name())[:hashLength],
-		Tag:        tag,
-		spec:       spec,
-		bootcImage: bootcImage,
-		cloudImage: cloudImage,
-		insecure:   insecure,
+		Hash:        hash,
+		Name:        "imprint-" + sum(destination.Name())[:hashLength],
+		Destination: destination,
+		spec:        spec,
+		bootcImage:  bootcImage,
+		cloudImage:  cloudImage,
 	}, nil
+}
+
+// platform returns the platform that a MachineImage chose. New ones are added here.
+func (c *Config) platform(spec imprintv1.Platform) (platform.Platform, error) {
+	switch {
+	case spec.KubeVirt != nil:
+		return &kubevirt.Platform{Spec: *spec.KubeVirt, InsecureRegistries: c.InsecureRegistries}, nil
+	default:
+		return nil, errors.New("the platform is required")
+	}
 }
 
 // operatingSystem returns either a bootc image or a cloud image.
@@ -197,7 +195,6 @@ func (c *Config) Job(b *Build, owner *imprintv1.MachineImage) *batchv1.Job {
 		Name:  "build",
 		Image: c.BuilderImage,
 		Env: []corev1.EnvVar{
-			{Name: "IMAGE", Value: b.Tag.Name()},
 			{Name: "DISTRIBUTION", Value: string(b.spec.Distribution)},
 			{Name: "KUBERNETES_VERSION", Value: b.spec.KubernetesVersion},
 			{Name: "BASE_IMAGE", Value: b.bootcImage},
@@ -216,27 +213,19 @@ func (c *Config) Job(b *Build, owner *imprintv1.MachineImage) *batchv1.Job {
 			{Name: "work", MountPath: "/work"},
 		},
 	}
-	if b.insecure {
-		container.Env = append(container.Env, corev1.EnvVar{Name: "REGISTRY_INSECURE", Value: "true"})
+	credentialsSecret := ""
+	if b.Destination.CredentialsSecret() != "" {
+		// The copy made by Secret. The pod waits until it exists.
+		credentialsSecret = b.Name
 	}
+	publish := b.Destination.Publish(credentialsSecret)
+	container.Env = append(container.Env, publish.Env...)
+	container.VolumeMounts = append(container.VolumeMounts, publish.VolumeMounts...)
 	emptyDir := corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}
-	volumes := []corev1.Volume{
+	volumes := append([]corev1.Volume{
 		{Name: "containers", VolumeSource: emptyDir},
 		{Name: "work", VolumeSource: emptyDir},
-	}
-	if platform := owner.Spec.Platform.KubeVirt; platform != nil && platform.CredentialsSecretRef != nil {
-		container.Env = append(container.Env,
-			corev1.EnvVar{Name: "REGISTRY_AUTH_FILE", Value: authDir + "/" + authFile})
-		container.VolumeMounts = append(container.VolumeMounts,
-			corev1.VolumeMount{Name: "auth", MountPath: authDir, ReadOnly: true})
-		volumes = append(volumes, corev1.Volume{Name: "auth", VolumeSource: corev1.VolumeSource{
-			Secret: &corev1.SecretVolumeSource{
-				// The copy made by Secret. The pod waits until it exists.
-				SecretName: b.Name,
-				Items:      []corev1.KeyToPath{{Key: corev1.DockerConfigJsonKey, Path: authFile}},
-			},
-		}})
-	}
+	}, publish.Volumes...)
 
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -268,8 +257,8 @@ func (c *Config) Job(b *Build, owner *imprintv1.MachineImage) *batchv1.Job {
 	}
 }
 
-// Secret returns the copy of the registry credentials for a Job. It is garbage collected with it.
-func Secret(job *batchv1.Job, dockerConfig []byte) *corev1.Secret {
+// Secret returns the copy of the credentials of the platform for a Job. It is garbage collected with it.
+func Secret(job *batchv1.Job, credentials *corev1.Secret) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      job.Name,
@@ -281,8 +270,8 @@ func Secret(job *batchv1.Job, dockerConfig []byte) *corev1.Secret {
 				UID:        job.UID,
 			}},
 		},
-		Type: corev1.SecretTypeDockerConfigJson,
-		Data: map[string][]byte{corev1.DockerConfigJsonKey: dockerConfig},
+		Type: credentials.Type,
+		Data: credentials.Data,
 	}
 }
 
