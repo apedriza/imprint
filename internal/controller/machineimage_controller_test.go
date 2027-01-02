@@ -29,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	containername "github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -206,6 +207,15 @@ func waitJobGone(t *testing.T, mi *imprintv1.MachineImage) {
 	})
 }
 
+func tagOf(t *testing.T, b *build.Build) containername.Tag {
+	t.Helper()
+	tag, err := containername.NewTag(b.Destination.Name(), containername.Insecure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tag
+}
+
 func push(t *testing.T, mi *imprintv1.MachineImage) string {
 	t.Helper()
 	b, err := testBuild.For(mi.Spec)
@@ -216,7 +226,7 @@ func push(t *testing.T, mi *imprintv1.MachineImage) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := remote.Write(b.Tag, image); err != nil {
+	if err := remote.Write(tagOf(t, b), image); err != nil {
 		t.Fatal(err)
 	}
 	digest, _ := image.Digest()
@@ -382,7 +392,7 @@ func TestDeleteKeepsPublishedImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := remote.Head(b.Tag); err != nil {
+	if _, err := remote.Head(tagOf(t, b)); err != nil {
 		t.Errorf("the image is no longer in the registry: %v", err)
 	}
 }

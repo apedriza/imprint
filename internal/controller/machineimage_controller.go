@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/authn"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -40,7 +39,6 @@ import (
 
 	imprintv1 "github.com/apedriza/imprint/api/v1alpha1"
 	"github.com/apedriza/imprint/internal/build"
-	"github.com/apedriza/imprint/internal/registry"
 )
 
 const (
@@ -48,8 +46,8 @@ const (
 	// owner references cannot do it.
 	Finalizer = "imprint.dev/build"
 
-	registryTimeout = 15 * time.Second
-	// Secrets and registries are not watched, so check them again after this time.
+	findTimeout = 15 * time.Second
+	// Secrets and platforms are not watched, so check them again after this time.
 	retryInterval = 30 * time.Second
 )
 
@@ -66,8 +64,7 @@ type MachineImageReconciler struct {
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // Access to the build namespace is granted in config/builder.
 
-// Reconcile publishes the image, reusing it if it is already in the registry. The build itself runs in
-// a Job.
+// Reconcile publishes the image, reusing it if it is already published. The build itself runs in a Job.
 func (r *MachineImageReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	mi := &imprintv1.MachineImage{}
 	if err := r.Get(ctx, req.NamespacedName, mi); err != nil {
@@ -123,7 +120,7 @@ func (r *MachineImageReconciler) reconcile(ctx context.Context, mi *imprintv1.Ma
 		}
 	}
 
-	auth, dockerConfig, err := r.credentials(ctx, mi, b)
+	credentials, err := r.credentials(ctx, mi, b)
 	if err != nil {
 		if _, ok := errors.AsType[*credentialsError](err); !ok {
 			return ctrl.Result{}, err
@@ -132,23 +129,23 @@ func (r *MachineImageReconciler) reconcile(ctx context.Context, mi *imprintv1.Ma
 		return ctrl.Result{RequeueAfter: retryInterval}, nil
 	}
 
-	registryCtx, cancel := context.WithTimeout(ctx, registryTimeout)
+	findCtx, cancel := context.WithTimeout(ctx, findTimeout)
 	defer cancel()
-	digest, err := registry.Digest(registryCtx, b.Tag, auth)
+	image, err := b.Destination.Find(findCtx, credentials)
 	if err != nil {
-		log.FromContext(ctx).Error(err, "Failed to query the registry", "tag", b.Tag.Name())
+		log.FromContext(ctx).Error(err, "Failed to look for the image", "destination", b.Destination.Name())
 		setReady(mi, metav1.ConditionFalse, imprintv1.ReadyReasonRegistryError,
-			fmt.Sprintf("Could not query %s; see the controller logs", b.Tag.Name()))
+			fmt.Sprintf("Could not query %s; see the controller logs", b.Destination.Name()))
 		return ctrl.Result{RequeueAfter: retryInterval}, nil
 	}
-	if digest != "" {
-		mi.Status.Image = b.Tag.Digest(digest).Name()
+	if image != "" {
+		mi.Status.Image = image
 		setReady(mi, metav1.ConditionTrue, imprintv1.ReadyReasonImageAvailable, "The image is published")
 		// The status update triggers another reconcile, which releases the Job.
 		return ctrl.Result{}, nil
 	}
 
-	job, err := r.ensureJob(ctx, mi, b, dockerConfig)
+	job, err := r.ensureJob(ctx, mi, b, credentials)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -157,7 +154,7 @@ func (r *MachineImageReconciler) reconcile(ctx context.Context, mi *imprintv1.Ma
 
 // ensureJob creates the build Job, or adopts the one another MachineImage started for the same build.
 func (r *MachineImageReconciler) ensureJob(ctx context.Context, mi *imprintv1.MachineImage, b *build.Build,
-	dockerConfig []byte) (*batchv1.Job, error) {
+	credentials *corev1.Secret) (*batchv1.Job, error) {
 	job := &batchv1.Job{}
 	err := r.Get(ctx, types.NamespacedName{Namespace: r.Build.Namespace, Name: b.Name}, job)
 	if apierrors.IsNotFound(err) {
@@ -166,22 +163,22 @@ func (r *MachineImageReconciler) ensureJob(ctx context.Context, mi *imprintv1.Ma
 		if err := r.Create(ctx, job); err != nil {
 			return nil, fmt.Errorf("creating the build Job: %w", err)
 		}
-		log.FromContext(ctx).Info("Started build", "job", b.Name, "tag", b.Tag.Name())
+		log.FromContext(ctx).Info("Started build", "job", b.Name, "destination", b.Destination.Name())
 	} else if err != nil {
 		return nil, err
 	}
 
 	// Only the MachineImage that created the Job provides its credentials.
-	if dockerConfig == nil || job.Annotations[build.OwnerAnnotation] != string(mi.UID) || jobFinished(job) != "" {
+	if credentials == nil || job.Annotations[build.OwnerAnnotation] != string(mi.UID) || jobFinished(job) != "" {
 		return job, nil
 	}
-	secret := build.Secret(job, dockerConfig)
+	secret := build.Secret(job, credentials)
 	desired := secret.DeepCopy()
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, secret, func() error {
 		secret.Data, secret.OwnerReferences = desired.Data, desired.OwnerReferences
 		return nil
 	}); err != nil {
-		return nil, fmt.Errorf("copying the registry credentials: %w", err)
+		return nil, fmt.Errorf("copying the credentials: %w", err)
 	}
 	return job, nil
 }
@@ -235,29 +232,25 @@ type credentialsError struct{ msg string }
 
 func (e *credentialsError) Error() string { return e.msg }
 
+// credentials returns nil if the platform does not use any.
 func (r *MachineImageReconciler) credentials(ctx context.Context, mi *imprintv1.MachineImage,
-	b *build.Build) (authn.Authenticator, []byte, error) {
-	ref := mi.Spec.Platform.KubeVirt.CredentialsSecretRef
-	if ref == nil {
-		return authn.Anonymous, nil, nil
+	b *build.Build) (*corev1.Secret, error) {
+	name := b.Destination.CredentialsSecret()
+	if name == "" {
+		return nil, nil
 	}
 	secret := &corev1.Secret{}
-	err := r.Get(ctx, types.NamespacedName{Namespace: mi.Namespace, Name: ref.Name}, secret)
+	err := r.Get(ctx, types.NamespacedName{Namespace: mi.Namespace, Name: name}, secret)
 	if apierrors.IsNotFound(err) {
-		return nil, nil, &credentialsError{fmt.Sprintf("Secret %s does not exist", ref.Name)}
+		return nil, &credentialsError{fmt.Sprintf("Secret %s does not exist", name)}
 	} else if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	if secret.Type != corev1.SecretTypeDockerConfigJson {
-		return nil, nil, &credentialsError{fmt.Sprintf("Secret %s is not of type %s", ref.Name,
-			corev1.SecretTypeDockerConfigJson)}
-	}
-	dockerConfig := secret.Data[corev1.DockerConfigJsonKey]
-	auth, err := registry.Authenticator(dockerConfig, b.Tag.Registry)
+	credentials, err := b.Destination.Credentials(secret)
 	if err != nil {
-		return nil, nil, &credentialsError{fmt.Sprintf("Secret %s: %s", ref.Name, err)}
+		return nil, &credentialsError{fmt.Sprintf("Secret %s: %s", name, err)}
 	}
-	return auth, dockerConfig, nil
+	return credentials, nil
 }
 
 func setReady(mi *imprintv1.MachineImage, status metav1.ConditionStatus, reason, message string) {
