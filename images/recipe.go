@@ -26,7 +26,7 @@ import (
 	"slices"
 )
 
-//go:embed all:bootc all:bootc-k0s all:cloud-image all:builder
+//go:embed all:builder all:distribution all:platform all:system
 var recipe embed.FS
 
 // RecipeHash identifies the content of the recipe. builder/build.sh computes the same value from the

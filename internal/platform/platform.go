@@ -33,6 +33,9 @@ type Image struct {
 
 // Platform is where machines run, as configured in a MachineImage.
 type Platform interface {
+	// Recipe is the directory in images/platform with what the disk needs to run in the platform, and with
+	// publish.sh, which publishes it.
+	Recipe() string
 	// Format of the published image. It is part of the hash.
 	Format() string
 	// Destination returns where an image is published. Errors are permanent.
@@ -53,12 +56,13 @@ type Destination interface {
 	// Find returns the reference that machines use to boot the image, or "" if it is not published. The
 	// credentials are what Credentials returned, or nil.
 	Find(ctx context.Context, credentials *corev1.Secret) (string, error)
-	// Publish returns what the build needs to publish the image. credentialsSecret is the Secret with the
+	// Publish returns what publish.sh needs to publish the image. credentialsSecret is the Secret with the
 	// credentials in the build namespace, or "".
 	Publish(credentialsSecret string) Publish
 }
 
-// Publish is added to the pod of a build.
+// Publish is added to the container that publishes the disk. The one that builds it runs code of the operating
+// system with privileges, so it does not get any of this.
 type Publish struct {
 	Env          []corev1.EnvVar
 	VolumeMounts []corev1.VolumeMount

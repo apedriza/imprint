@@ -19,10 +19,10 @@ package images
 import (
 	"os"
 	"os/exec"
-	"regexp"
 	"strings"
 	"testing"
 
+	imprintv1 "github.com/apedriza/imprint/api/v1alpha1"
 	"github.com/apedriza/imprint/internal/build"
 )
 
@@ -41,7 +41,7 @@ func TestRecipeHashMatchesBuildScript(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	for _, d := range []string{"bootc", "bootc-k0s", "cloud-image", "builder"} {
+	for _, d := range []string{"builder", "distribution", "platform", "system"} {
 		if err := os.CopyFS(dir+"/"+d, os.DirFS(d)); err != nil {
 			t.Fatal(err)
 		}
@@ -62,32 +62,20 @@ func TestRecipeHashMatchesBuildScript(t *testing.T) {
 }
 
 func TestDefaultBaseImageMatchesContainerfile(t *testing.T) {
-	for _, path := range []string{"bootc/Containerfile", "bootc-k0s/Containerfile"} {
-		content, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(content), "ARG BASE_IMAGE="+build.DefaultBootcImage+"\n") {
-			t.Errorf("%s and build.DefaultBootcImage use different base images", path)
-		}
+	content, err := os.ReadFile("system/bootc/Containerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "ARG BASE_IMAGE="+build.DefaultBootcImage+"\n") {
+		t.Error("the Containerfile and build.DefaultBootcImage use different base images")
 	}
 }
 
-func TestRecipesInstallTheSameContainerd(t *testing.T) {
-	const version = `CONTAINERD_VERSION=([0-9.]+)`
-	found := map[string]string{}
-	for _, path := range []string{"bootc/Containerfile", "cloud-image/build.sh"} {
-		content, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+// The API and the recipe must have the same distributions.
+func TestDistributions(t *testing.T) {
+	for _, d := range []imprintv1.Distribution{imprintv1.DistributionUpstream, imprintv1.DistributionK0s} {
+		if _, err := os.Stat("distribution/" + string(d) + "/build.sh"); err != nil {
+			t.Error(err)
 		}
-		match := regexp.MustCompile(version).FindSubmatch(content)
-		if match == nil {
-			t.Fatalf("%s does not set CONTAINERD_VERSION", path)
-		}
-		found[string(match[1])] = path
-	}
-	if len(found) != 1 {
-		t.Errorf("the recipes install different versions of containerd: %v", found)
 	}
 }

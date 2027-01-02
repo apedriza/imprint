@@ -17,6 +17,7 @@ limitations under the License.
 package build
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -120,10 +121,10 @@ func TestOperatingSystem(t *testing.T) {
 	s.OS = cloudImage(ubuntu, "3")
 	first := mustFor(t, c, s)
 	env := map[string]string{}
-	for _, e := range c.Job(first, &imprintv1.MachineImage{Spec: s}).Spec.Template.Spec.Containers[0].Env {
+	for _, e := range c.Job(first, &imprintv1.MachineImage{Spec: s}).Spec.Template.Spec.InitContainers[0].Env {
 		env[e.Name] = e.Value
 	}
-	if env["CLOUD_IMAGE_URL"] != ubuntu || env["CLOUD_IMAGE_SHA256"] != "3" || env["BASE_IMAGE"] != "" {
+	if env["SYSTEM"] != "cloud-image" || env["CLOUD_IMAGE_URL"] != ubuntu || env["CLOUD_IMAGE_SHA256"] != "3" || env["BASE_IMAGE"] != "" {
 		t.Errorf("unexpected environment %v", env)
 	}
 	s.OS = cloudImage(ubuntu+"2", "3")
@@ -159,7 +160,7 @@ func TestOSSources(t *testing.T) {
 func TestDistribution(t *testing.T) {
 	c := testConfig()
 	distribution := func(b *Build) string {
-		for _, e := range c.Job(b, &imprintv1.MachineImage{Spec: testSpec()}).Spec.Template.Spec.Containers[0].Env {
+		for _, e := range c.Job(b, &imprintv1.MachineImage{Spec: testSpec()}).Spec.Template.Spec.InitContainers[0].Env {
 			if e.Name == "DISTRIBUTION" {
 				return e.Value
 			}
@@ -232,14 +233,24 @@ func TestJob(t *testing.T) {
 		t.Errorf("unexpected node selector %v", pod.NodeSelector)
 	}
 	env := map[string]string{}
-	for _, e := range pod.Containers[0].Env {
+	for _, e := range pod.InitContainers[0].Env {
 		env[e.Name] = e.Value
 	}
-	if !strings.HasPrefix(env["IMAGE"], "registry.example.com/node:v1.36.8-amd64-") || env["RECIPE_HASH"] != testRecipe ||
+	if env["SYSTEM"] != "bootc" || env["PLATFORM"] != "kubevirt" || env["RECIPE_HASH"] != testRecipe ||
 		env["BASE_IMAGE"] != "base@sha256:1" || env["KUBERNETES_VERSION"] != "v1.36.8" {
 		t.Errorf("unexpected environment %v", env)
 	}
-	if _, ok := env["REGISTRY_AUTH_FILE"]; ok || len(pod.Volumes) != 2 {
+	publisher := pod.Containers[0]
+	if len(publisher.Env) != 1 || !strings.HasPrefix(publisher.Env[0].Value, "registry.example.com/node:v1.36.8-amd64-") {
+		t.Errorf("unexpected environment to publish %v", publisher.Env)
+	}
+	if script := strings.TrimPrefix(publisher.Command[1], recipeDir); !fileExists("../../images" + script) {
+		t.Errorf("the recipe does not have %s", script)
+	}
+	if publisher.SecurityContext.Privileged != nil || *publisher.SecurityContext.AllowPrivilegeEscalation {
+		t.Error("publishing must not have privileges")
+	}
+	if len(pod.Volumes) != 2 {
 		t.Error("a build without credentials must not mount any")
 	}
 
@@ -248,4 +259,17 @@ func TestJob(t *testing.T) {
 	if len(pod.Volumes) != 3 || pod.Volumes[2].Secret.SecretName != b.Name {
 		t.Error("the credentials must come from the copy in the build namespace")
 	}
+	mounts := func(container corev1.Container) bool {
+		return slices.ContainsFunc(container.VolumeMounts, func(m corev1.VolumeMount) bool {
+			return m.Name == pod.Volumes[2].Name
+		})
+	}
+	if mounts(pod.InitContainers[0]) || !mounts(pod.Containers[0]) {
+		t.Error("only the container that publishes may have the credentials")
+	}
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

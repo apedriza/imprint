@@ -1,0 +1,36 @@
+# Copyright The Imprint Authors.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Bootable node image: a bootc system of the Fedora family + the payload, which is the build context.
+# Nothing machine-specific or secret may be added here.
+
+ARG BASE_IMAGE=quay.io/centos-bootc/centos-bootc@sha256:0df2ed8fd881b36b34f559c59eb5c4a51992f69b1ce05203307ce29ed1a76f87
+FROM ${BASE_IMAGE}
+
+# Separated by spaces.
+ARG PACKAGES
+ARG SERVICES
+
+# container-selinux has the labels of the files that distributions install.
+RUN dnf -y install cloud-init container-selinux ${PACKAGES}
+
+COPY root/ /
+
+RUN <<'EOF'
+set -euo pipefail
+systemctl set-default multi-user.target
+systemctl enable sshd.service ${SERVICES}
+# The units of cloud-init depend on its version.
+for unit in cloud-init-main cloud-init-local cloud-init-network cloud-init cloud-config cloud-final; do
+  if [ -e "/usr/lib/systemd/system/${unit}.service" ]; then systemctl enable "${unit}.service"; fi
+done
+# CAPK adds its SSH user to the "users" group. bootc keeps that group only in /usr/lib/group,
+# where cloud-init sees it but useradd does not, so it must also be in /etc/group.
+grep -q '^users:' /etc/group || grep '^users:' /usr/lib/group >> /etc/group
+grep -q '^users:' /etc/group
+# Nodes are replaced, never updated in place.
+systemctl mask bootc-fetch-apply-updates.timer
+dnf clean all
+rm -rf /var/cache/* /var/lib/dnf /var/lib/rpm-state /var/log/dnf* /var/log/hawkey.log
+bootc container lint
+EOF

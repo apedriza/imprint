@@ -2,70 +2,51 @@
 # Copyright The Imprint Authors.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Builds one node image and pushes it as a containerDisk. Runs in a privileged build Job.
+# Builds the disk of one node image. Runs in the privileged container of a build Job. The next container of
+# the Job publishes the disk with platform/<platform>/publish.sh, and is the only one with its credentials.
 #
 # Inputs (environment):
-#   IMAGE               repository:tag to push
-#   DISTRIBUTION        upstream or k0s
+#   SYSTEM              directory in system/: bootc or cloud-image
+#   DISTRIBUTION        directory in distribution/: upstream or k0s
+#   PLATFORM            directory in platform/: kubevirt
 #   KUBERNETES_VERSION  for example v1.36.8, or v1.36.8+k0s.0 for k0s
-#   BASE_IMAGE          bootc image of the operating system, by digest
-#   CLOUD_IMAGE_URL     disk image of the operating system, instead of BASE_IMAGE
+#   RECIPE_HASH         recipe the controller computed the hash of the image from
+#   BASE_IMAGE          for bootc: image of the operating system, by digest
+#   CLOUD_IMAGE_URL     for cloud-image: disk image of the operating system
 #   CLOUD_IMAGE_SHA256  its checksum
-#   RECIPE_HASH         recipe the controller computed the tag from
-#   REGISTRY_INSECURE   "true" to push over plain HTTP
-#   REGISTRY_AUTH_FILE  optional registry credentials; only used to push
 #
-# Never enable "set -x" here: the logs must not carry credentials.
+# The parts do not know each other. This script collects what to install in the payload:
+#   root/               files to copy to the root of the system
+#   dependencies        packages to install, one per line, with their names in Debian
+#   services            systemd units to enable, one per line
+# Distributions and platforms have the same files: rootfs/, dependencies and services, all optional. A
+# distribution also has "build.sh <root>", which downloads the rest. It runs here and not in the system, so it
+# must work for any of them, also if /usr and /opt are read-only in the nodes.
+# A system has "build.sh <payload> <disk>", which installs the payload in the system and writes a qcow2 disk.
 set -euo pipefail
 
 recipe=/usr/share/imprint/recipe
-work=/work
-auth_file="${REGISTRY_AUTH_FILE:-}"
-# Do not let podman pick up the credentials while it runs the recipe.
-unset REGISTRY_AUTH_FILE
+payload=/work/payload
+disk=/work/disk/disk.qcow2
 
-# The tag promises a specific recipe, so refuse to build it with another one.
+# The hash promises a specific recipe, so refuse to build it with another one.
 actual="$(cd "${recipe}" && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)"
 if [[ "${actual}" != "${RECIPE_HASH}" ]]; then
   echo "builder image has recipe ${actual}, but the controller expects ${RECIPE_HASH}; deploy matching versions" >&2
   exit 1
 fi
+for part in "system/${SYSTEM}" "distribution/${DISTRIBUTION}" "platform/${PLATFORM}"; do
+  if [[ ! -d "${recipe}/${part}" ]]; then echo "unknown ${part}" >&2; exit 1; fi
+done
 
-mkdir "${work}/disk"
-if [[ -n "${CLOUD_IMAGE_URL:-}" ]]; then
-  bash "${recipe}/cloud-image/build.sh" "${work}/disk/disk.qcow2"
-else
-  case "${DISTRIBUTION}" in
-    upstream) context=bootc ;;
-    k0s) context=bootc-k0s ;;
-    *) echo "unknown distribution ${DISTRIBUTION}" >&2; exit 1 ;;
-  esac
-
-  echo "==> Building the bootc image for Kubernetes ${KUBERNETES_VERSION} (${DISTRIBUTION})"
-  podman build --network host \
-    --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
-    --build-arg "KUBERNETES_VERSION=${KUBERNETES_VERSION#v}" \
-    --tag localhost/imprint-node "${recipe}/${context}"
-
-  echo "==> Converting it to qcow2"
-  # Some systems, such as Fedora, leave the choice of the root filesystem to the installer.
-  options=()
-  root_fs="$(podman run --rm --network none localhost/imprint-node bootc install print-configuration |
-    python3 -c 'import json, sys; print(((json.load(sys.stdin).get("filesystem") or {}).get("root") or {}).get("type") or "")')"
-  if [[ -z "${root_fs}" ]]; then options+=(--bootc-default-fs ext4); fi
-  # image-builder only sets up SELinux and /dev for containers when it finds the marker file of podman or
-  # Docker. Kubernetes does not create one, and without it labelling fails on nodes with SELinux.
-  touch /run/.containerenv
-  image-builder build --progress verbose --cache "${work}/store" --output-dir "${work}/output" \
-    "${options[@]}" --bootc-ref localhost/imprint-node qcow2
-  find "${work}/output" -name '*.qcow2' -exec mv {} "${work}/disk/disk.qcow2" \;
-fi
-
-echo "==> Publishing ${IMAGE}"
-# KubeVirt reads the disk as UID 107 (qemu).
-printf 'FROM scratch\nADD --chown=107:107 --chmod=0440 disk.qcow2 /disk/\n' > "${work}/disk/Containerfile"
-podman build --tag "${IMAGE}" "${work}/disk"
-push=(podman push)
-if [[ "${REGISTRY_INSECURE:-}" == "true" ]]; then push+=(--tls-verify=false); fi
-if [[ -n "${auth_file}" ]]; then push+=(--authfile "${auth_file}"); fi
-"${push[@]}" "${IMAGE}"
+mkdir -p "${payload}/root" "$(dirname "${disk}")"
+touch "${payload}/dependencies" "${payload}/services"
+for part in distribution "distribution/${DISTRIBUTION}" "platform/${PLATFORM}"; do
+  if [[ -d "${recipe}/${part}/rootfs" ]]; then cp -R "${recipe}/${part}/rootfs/." "${payload}/root/"; fi
+  for list in dependencies services; do
+    if [[ -f "${recipe}/${part}/${list}" ]]; then cat "${recipe}/${part}/${list}" >> "${payload}/${list}"; fi
+  done
+done
+bash "${recipe}/distribution/${DISTRIBUTION}/build.sh" "${payload}/root"
+bash "${recipe}/system/${SYSTEM}/build.sh" "${payload}" "${disk}"
+rm -rf "${payload}"

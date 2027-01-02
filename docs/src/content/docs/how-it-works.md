@@ -23,6 +23,19 @@ The image has the operating system you choose, CentOS Stream 10 ([bootc](https:/
 containerd, kubelet, kubeadm and kubectl, or with k0s. It is published as a KubeVirt containerDisk. See
 [Operating systems](../operating-systems/). The recipes are in [images/](https://github.com/apedriza/imprint/blob/main/images).
 
+## The parts of a build
+
+A build has three parts that do not know each other, so that each one works with all the others:
+
+| Part | What it does | Directory |
+|---|---|---|
+| System | Installs files, packages and services in an operating system, and writes a qcow2 disk | `images/system/` |
+| Distribution | Says what to install to have its Kubernetes | `images/distribution/` |
+| Platform | Says what the disk needs to run there, and publishes it | `images/platform/` and `internal/platform/` |
+
+The system gets what the other two ask for as a list of packages and services, and a tree of files. The platform gets
+the disk. `images/builder/build.sh` describes the files that each part has.
+
 ## Standalone
 
 1. You create a MachineImage.

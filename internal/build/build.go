@@ -38,7 +38,7 @@ import (
 )
 
 const (
-	// DefaultBootcImage is CentOS Stream 10. It must match the default in the Containerfiles of images/bootc*.
+	// DefaultBootcImage is CentOS Stream 10. It must match the default in images/system/bootc/Containerfile.
 	DefaultBootcImage = "quay.io/centos-bootc/centos-bootc@sha256:0df2ed8fd881b36b34f559c59eb5c4a51992f69b1ce05203307ce29ed1a76f87"
 
 	// ServiceAccount runs the build pods. It has no API access.
@@ -53,6 +53,12 @@ const (
 
 	// AnyOSSource allows every source.
 	AnyOSSource = "*"
+
+	// The names of the containers of a build, in order.
+	diskContainer    = "disk"
+	publishContainer = "publish"
+
+	recipeDir = "/usr/share/imprint/recipe"
 
 	hashLength      = 16
 	deadlineSeconds = 60 * 60
@@ -87,6 +93,7 @@ type Build struct {
 	Destination platform.Destination
 
 	spec       imprintv1.MachineImageSpec
+	platform   string
 	bootcImage string
 	cloudImage imprintv1.CloudImage
 }
@@ -141,6 +148,7 @@ func (c *Config) For(spec imprintv1.MachineImageSpec) (*Build, error) {
 		Name:        "imprint-" + sum(destination.Name())[:hashLength],
 		Destination: destination,
 		spec:        spec,
+		platform:    target.Recipe(),
 		bootcImage:  bootcImage,
 		cloudImage:  cloudImage,
 	}, nil
@@ -185,17 +193,26 @@ func sum(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// Job returns the Job that builds and publishes the image on behalf of a MachineImage.
+// Job returns the Job that builds and publishes the image on behalf of a MachineImage. A privileged container
+// builds the disk, and then another one without privileges publishes it.
 func (c *Config) Job(b *Build, owner *imprintv1.MachineImage) *batchv1.Job {
 	labels := map[string]string{
 		"app.kubernetes.io/name":      "imprint-build",
 		"app.kubernetes.io/component": "build",
 	}
-	container := corev1.Container{
-		Name:  "build",
+	system := "bootc"
+	if b.cloudImage.URL != "" {
+		system = "cloud-image"
+	}
+	// Where the first container leaves the disk for the second one.
+	work := corev1.VolumeMount{Name: "work", MountPath: "/work"}
+	disk := corev1.Container{
+		Name:  diskContainer,
 		Image: c.BuilderImage,
 		Env: []corev1.EnvVar{
+			{Name: "SYSTEM", Value: system},
 			{Name: "DISTRIBUTION", Value: string(b.spec.Distribution)},
+			{Name: "PLATFORM", Value: b.platform},
 			{Name: "KUBERNETES_VERSION", Value: b.spec.KubernetesVersion},
 			{Name: "BASE_IMAGE", Value: b.bootcImage},
 			{Name: "CLOUD_IMAGE_URL", Value: b.cloudImage.URL},
@@ -210,21 +227,32 @@ func (c *Config) Job(b *Build, owner *imprintv1.MachineImage) *batchv1.Job {
 		SecurityContext: &corev1.SecurityContext{Privileged: new(true)},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: "containers", MountPath: "/var/lib/containers"},
-			{Name: "work", MountPath: "/work"},
+			work,
 		},
 	}
+
 	credentialsSecret := ""
 	if b.Destination.CredentialsSecret() != "" {
 		// The copy made by Secret. The pod waits until it exists.
 		credentialsSecret = b.Name
 	}
 	publish := b.Destination.Publish(credentialsSecret)
-	container.Env = append(container.Env, publish.Env...)
-	container.VolumeMounts = append(container.VolumeMounts, publish.VolumeMounts...)
+	publisher := corev1.Container{
+		Name:    publishContainer,
+		Image:   c.BuilderImage,
+		Command: []string{"/bin/bash", recipeDir + "/platform/" + b.platform + "/publish.sh"},
+		Env:     publish.Env,
+		SecurityContext: &corev1.SecurityContext{
+			AllowPrivilegeEscalation: new(false),
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		},
+		VolumeMounts: append([]corev1.VolumeMount{work}, publish.VolumeMounts...),
+	}
 	emptyDir := corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}
 	volumes := append([]corev1.Volume{
 		{Name: "containers", VolumeSource: emptyDir},
-		{Name: "work", VolumeSource: emptyDir},
+		{Name: work.Name, VolumeSource: emptyDir},
 	}, publish.Volumes...)
 
 	return &batchv1.Job{
@@ -241,7 +269,11 @@ func (c *Config) Job(b *Build, owner *imprintv1.MachineImage) *batchv1.Job {
 			BackoffLimit:          new(max(c.MaxAttempts, 1) - 1),
 			ActiveDeadlineSeconds: ptr.To[int64](deadlineSeconds),
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: labels,
+					// Most failures are in this one, so show its logs by default.
+					Annotations: map[string]string{"kubectl.kubernetes.io/default-container": diskContainer},
+				},
 				Spec: corev1.PodSpec{
 					// Never, so that the logs of failed attempts are kept.
 					RestartPolicy:                corev1.RestartPolicyNever,
@@ -249,7 +281,8 @@ func (c *Config) Job(b *Build, owner *imprintv1.MachineImage) *batchv1.Job {
 					AutomountServiceAccountToken: new(false),
 					EnableServiceLinks:           new(false),
 					NodeSelector:                 map[string]string{corev1.LabelArchStable: string(b.spec.Architecture)},
-					Containers:                   []corev1.Container{container},
+					InitContainers:               []corev1.Container{disk},
+					Containers:                   []corev1.Container{publisher},
 					Volumes:                      volumes,
 				},
 			},

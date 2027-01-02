@@ -73,7 +73,8 @@ Cluster API without a ClusterClass can also use it: set it in the `containerDisk
    the operating system, the Kubernetes version and distribution, the architecture and the format. The tag is
    `<version>-<architecture>-<hash>`, with a `-` instead of the `+` of k0s versions.
 2. If the tag is already in the registry, it is reused and nothing is built.
-3. Otherwise a Job in the `imprint-builds` namespace builds and pushes it. MachineImages asking for the
+3. Otherwise a Job in the `imprint-builds` namespace builds it. Its first container, `disk`, installs Kubernetes in
+   the operating system and writes a qcow2 disk; then `publish` pushes it. MachineImages asking for the
    same image in the same repository share that Job, and its credentials are the ones of the
    MachineImage that started it.
 4. `status.image` gets the image by digest and `Ready` becomes `True`. From then on it never changes,
@@ -85,7 +86,7 @@ Cluster API without a ClusterClass can also use it: set it in the `containerDisk
 |---|---|
 | `Building` | The Job is running. |
 | `BuildRetrying` | Some attempts failed; the Job is trying again. |
-| `BuildFailed` | All attempts failed (3 by default, see `--max-build-attempts`), or the build took over an hour. Read the Job logs, and delete the Job to try again. |
+| `BuildFailed` | All attempts failed (3 by default, see `--max-build-attempts`), or the build took over an hour. Read the logs of the containers of the Job, and delete the Job to try again. |
 | `ImageNotFound` | The Job finished, but the registry does not have the image. |
 | `RegistryError` | The registry could not be queried. Checked again every 30 seconds. |
 | `InvalidCredentials` | The Secret is missing, has the wrong type or has no entry for the registry. |
@@ -112,6 +113,8 @@ different.
 - **Builds are privileged.** They need loop devices and mounts, so a build pod is effectively root on
   its node. They run in their own namespace with a ServiceAccount that has no permissions and no
   mounted token. That limits the exposure but does not remove it: consider dedicated build nodes.
+- **The registry credentials are only mounted in the container that publishes**, which has no privileges and does
+  not run code of the operating system. It is not a complete barrier: the other container is root on the same node.
 - **Who can create MachineImages** can start those Jobs. Builds run code of the operating system it chooses, so
   only the [sources that the operator of Imprint allows](../operating-systems/#allowed-sources) are accepted. Allowing
   one that others can publish to gives them root on the build nodes.

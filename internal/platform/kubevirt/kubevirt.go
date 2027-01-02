@@ -48,6 +48,9 @@ type Platform struct {
 
 var _ platform.Platform = &Platform{}
 
+// Recipe implements platform.Platform.
+func (p *Platform) Recipe() string { return "kubevirt" }
+
 // Format implements platform.Platform.
 func (p *Platform) Format() string { return "containerDisk" }
 
@@ -115,7 +118,7 @@ func (d *destination) Find(ctx context.Context, credentials *corev1.Secret) (str
 	return d.tag.Digest(digest).Name(), nil
 }
 
-// Publish returns the inputs of images/builder/build.sh.
+// Publish returns the inputs of images/platform/kubevirt/publish.sh.
 func (d *destination) Publish(credentialsSecret string) platform.Publish {
 	publish := platform.Publish{Env: []corev1.EnvVar{{Name: "IMAGE", Value: d.tag.Name()}}}
 	if d.insecure {

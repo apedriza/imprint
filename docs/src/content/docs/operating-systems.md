@@ -10,7 +10,7 @@ kinds:
 |---|---|---|
 | What it is | A system published as a container image | A disk with the system installed, published for clouds |
 | Systems | Fedora family: Fedora, CentOS Stream, RHEL | With apt: Ubuntu, Debian |
-| Needs | `dnf`, and the packages of its version in the containerd repository of Docker | cloud-init and an ext4 root filesystem |
+| Needs | `dnf` | cloud-init and an ext4 root filesystem |
 | `/usr` in the nodes | Read-only | Writable, as in any other machine with that system |
 | Tested in CI | CentOS Stream 10 | Ubuntu 24.04 |
 | Tested by hand | Fedora 44, on arm64 | Ubuntu 24.04 with k0s, on arm64 |
